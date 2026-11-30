@@ -34,7 +34,6 @@ import { ACCEPT_IMPORT, rechazosVisibles } from '../domain/importacion';
 import { COLUMNAS_PLANTILLA } from '../domain/plantillas';
 import { syncProductos, buscarImagenesFaltantes, downloadMaestros } from '../sync/syncService';
 import { borrarClienteAdmin } from '../services/clientesAdminService';
-import { exportarRespaldo } from '../services/respaldoService';
 import { guardarVendedorAdmin, darDeBajaVendedorAdmin } from '../services/vendedoresService';
 import { filtrarActivos, vendedoresParaSelector, MSG_BAJA_SIN_CONEXION } from '../domain/vendedores';
 import { supabase } from '../lib/supabase';
@@ -196,8 +195,6 @@ const Configuracion = () => {
   const [prodMsg, setProdMsg] = useState('');
   const [verCambiosPrecio, setVerCambiosPrecio] = useState(false);
   const [subiendoProd, setSubiendoProd] = useState(false);
-  const [exportando, setExportando] = useState(false);
-  const [respaldoMsg, setRespaldoMsg] = useState('');
   const [borrarClienteItem, setBorrarClienteItem] = useState(null);
   const [borrarClientePin, setBorrarClientePin] = useState('');
   const [borrarProdItem, setBorrarProdItem] = useState(null);
@@ -412,14 +409,6 @@ const Configuracion = () => {
     } finally {
       setSubiendoProd(false);
     }
-  };
-
-  const exportarRespaldoAhora = async () => {
-    setExportando(true);
-    setRespaldoMsg('');
-    const r = await exportarRespaldo({ esAdmin: isAdmin });
-    setExportando(false);
-    setRespaldoMsg(r.ok ? `Listo: ${r.nombre} (${r.registros} registros, sin PINs).` : `No se pudo exportar: ${r.mensaje || ''}`);
   };
 
   // AC-SEG2-1: el borrado de un cliente va por RPC con el PIN del admin (migracion 023).
@@ -719,14 +708,6 @@ const Configuracion = () => {
   return (
     <div className="page">
       <h1 className="page-title">Configuración</h1>
-
-      {/* AC-SEG2-6: respaldo de todos los datos locales (solo admin; esta pantalla ya lo es). Sin PIN ni claves. */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-        <button className="btn btn-ghost btn-sm" style={{ width: 'auto' }} onClick={exportarRespaldoAhora} disabled={exportando} data-testid="exportar-respaldo">
-          {exportando ? 'Exportando...' : 'Exportar respaldo'}
-        </button>
-        {respaldoMsg && <span style={{ fontSize: 12, color: 'var(--text3)' }} data-testid="respaldo-msg">{respaldoMsg}</span>}
-      </div>
 
       <div style={{ display: 'flex', gap: 6, marginBottom: 16 }}>
         {TABS.map(t => (

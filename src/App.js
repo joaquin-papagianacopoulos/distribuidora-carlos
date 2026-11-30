@@ -24,7 +24,7 @@ import { contarStockBajo } from './domain/stockBajo';
 import SelectorVendedor from './components/SelectorVendedor';
 import { useSync } from './sync/useSync';
 import { limpiarCacheLocal } from './services/limpiarCache';
-import { evaluarBorradoCache, exportarRespaldo } from './services/respaldoService';
+import { evaluarBorradoCache } from './services/respaldoService';
 import { textoPendientes, confirmacionEscritaValida } from './domain/respaldo';
 import { esAdmin, esArmador } from './domain/permisos';
 import './App.css';
@@ -128,10 +128,8 @@ const AppContent = () => {
       : ev.motivo === 'pendientes'
         ? `Hay datos sin subir: ${textoPendientes(ev.porStore)}.`
         : 'Estás sin conexión: después de borrar no se pueden volver a bajar los datos hasta tener internet.';
-    if (!window.confirm(`${detalle}${nl}${nl}No se borra la caché. Si querés borrarla igual, primero se descarga un respaldo de todo lo que hay en este dispositivo.${nl}${nl}¿Descargar el respaldo y seguir?`)) return;
-    const exp = await exportarRespaldo({ esAdmin: !!isAdmin });
-    if (!exp.ok) { window.alert(`No se pudo armar el respaldo, no se borró nada: ${exp.mensaje || ''}`); return; }
-    const txt = window.prompt(`Se descargó ${exp.nombre}.${nl}Para borrar igual la caché escribí BORRAR:`);
+    if (!window.confirm(`${detalle}${nl}${nl}No se borra la caché. Si querés borrarla igual, se pierde lo que no se subió.${nl}${nl}¿Seguir?`)) return;
+    const txt = window.prompt('Para borrar igual la caché escribí BORRAR:');
     if (!confirmacionEscritaValida(txt)) { window.alert('No se borró nada.'); return; }
     await limpiarCacheLocal({ forzado: true });
     window.location.reload();
