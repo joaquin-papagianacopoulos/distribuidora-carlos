@@ -198,3 +198,43 @@ export function armarItemsAceptar(items, productosById = new Map(), { previos } 
   const multiplos = validarMultiplosItems(conBultos, productosById, { permiso: 1, pantalla: 'facturacion', previos });
   return { items: conBultos, total, avisos: multiplos.avisos, bloquea: multiplos.bloquea };
 }
+
+// AC-WEB-9: tablero de la bandeja (contadores y montos por estado) para la pantalla "Web".
+export function resumenBandejaWeb(pedidos) {
+  const lista = (Array.isArray(pedidos) ? pedidos : []).filter(p => esPedidoWeb(p) && !p.borrado);
+  const out = {
+    por_revisar: { cant: 0, total: 0 }, aceptado: { cant: 0, total: 0 }, rechazado: { cant: 0, total: 0 }, todos: { cant: 0, total: 0 },
+  };
+  for (const p of lista) {
+    const k = WEB_ESTADOS.includes(p.webEstado) ? p.webEstado : 'por_revisar';
+    const t = Number(p.total) || 0;
+    out[k].cant++; out[k].total += t;
+    out.todos.cant++; out.todos.total += t;
+  }
+  for (const k of Object.keys(out)) out[k].total = redondear2(out[k].total);
+  return out;
+}
+
+// AC-WEB-9: "hace 5 min", "hace 2 h", "ayer"... a partir de ms epoch (o ISO).
+export function tiempoRelativo(desde, ahora = Date.now()) {
+  const t = typeof desde === 'number' ? desde : Date.parse(desde);
+  if (!Number.isFinite(t)) return '';
+  const min = Math.max(0, Math.round((ahora - t) / 60000));
+  if (min < 1) return 'recién';
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `hace ${h} h`;
+  const d = Math.round(h / 24);
+  return d === 1 ? 'ayer' : `hace ${d} días`;
+}
+
+// AC-WEB-9: búsqueda por nombre, teléfono, vendedor o producto de un pedido web.
+export function buscarPedidosWeb(pedidos, q) {
+  const k = normNombre(q);
+  if (!k) return Array.isArray(pedidos) ? pedidos : [];
+  return (Array.isArray(pedidos) ? pedidos : []).filter(p => {
+    const c = p.webContacto || {};
+    const hay = normNombre([p.clienteNombre, c.nombre, c.telefono, c.ciudad, p.vendedor, ...(p.items || []).map(i => i.nombre)].join(' '));
+    return hay.includes(k);
+  });
+}

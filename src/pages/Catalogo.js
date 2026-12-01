@@ -6,14 +6,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../hooks/useAppContext';
 import { esAdmin } from '../domain/permisos';
 import { stockDe } from '../domain/stock';
-import { getCatalogoMarcas, putCatalogoMarca, updateProducto } from '../db';
+import { getCatalogoMarcas, putCatalogoMarca, updateProducto, getProductos } from '../db';
 import {
   indexarMarcas, marcaDe, aplicarCambioMarca, resumenCatalogo, formatoPrecio, emparejarFotosPorCodigo,
   ordenarProductosCatalogo, moverEnLista, filasOfertasEditor, aplicarOfertasProducto, textosOfertasProducto,
 } from '../domain/catalogoPdf';
-import { subirFotoProducto, generarCatalogoPdf } from '../services/catalogoService';
+import { subirFotoProducto, generarCatalogoPdf, subirOrdenCatalogo, bajarOrdenCatalogo } from '../services/catalogoService';
 import { subirProductosConPin } from '../services/productosAdminService';
 import { descargarArchivo } from '../utils/descargarArchivo';
+import { leerFilasArchivo } from '../services/lectorPlanillas';
+import { planificarImportacion } from '../domain/plantillas';
+import { cambiosSoloPrecios, textoResumenPrecios } from '../domain/actualizarPrecios';
 
 const FILTROS = [
   ['todos', 'Todos'], ['sinfoto', 'Sin foto'], ['ocultos', 'Ocultos'], ['sinstock', 'Sin stock'],
@@ -33,7 +36,18 @@ const Catalogo = () => {
   const [progreso, setProgreso] = useState('');
   const loteRef = useRef(null);
 
-  useEffect(() => { getCatalogoMarcas().then(setMarcas).catch(() => setMarcas([])); }, []);
+  useEffect(() => {
+    // AC-CAT-11: si este equipo no tiene orden propio, baja el del servidor (equipo nuevo o caché borrado).
+    (async () => {
+      let ms = [];
+      try { ms = await getCatalogoMarcas(); } catch { ms = []; }
+      if (!ms.some((m) => Number(m.orden) >= 1) && navigator.onLine !== false) {
+        const r = await bajarOrdenCatalogo();
+        if (r.ok && r.aplicados) { try { ms = await getCatalogoMarcas(); } catch { /* queda lo local */ } }
+      }
+      setMarcas(ms);
+    })();
+  }, []);
   const mapa = useMemo(() => indexarMarcas(marcas), [marcas]);
   const resumen = useMemo(() => resumenCatalogo(productos, marcas), [productos, marcas]);
 
@@ -63,15 +77,26 @@ const Catalogo = () => {
     if (!puedeOrdenar || desde === hasta) return;
     const ids = moverEnLista(ordenCompleto.map((p) => p.id), desde, hasta);
     await Promise.all(ids.map((id, i) => putCatalogoMarca(aplicarCambioMarca(mapa.get(String(id)), id, { orden: i + 1 }))));
-    setMarcas(await getCatalogoMarcas());
+    const nuevas = await getCatalogoMarcas();
+    setMarcas(nuevas);
+    await subirOrden(nuevas);
+  };
+  // AC-CAT-11: con el PIN cargado el orden también se sube; sin PIN queda en este equipo hasta tocar "Subir orden".
+  const subirOrden = async (ms = marcas, avisar = false) => {
+    if (!pin) { if (avisar) setMsg('Ingresá tu PIN de admin para subir el orden.'); return; }
+    const r = await subirOrdenCatalogo(pin, productos, ms);
+    if (!r.ok) setMsg(`Orden guardado acá; no se pudo subir: ${r.mensaje}`);
+    else if (avisar) setMsg(`Orden subido (${r.guardados} productos): la tienda web lo usa.`);
   };
   const restablecerOrden = async () => {
     await Promise.all(ordenCompleto.map((p) => {
       const { orden: _o, ...resto } = mapa.get(String(p.id)) || { productoId: p.id };
       return putCatalogoMarca({ ...resto, productoId: p.id });
     }));
-    setMarcas(await getCatalogoMarcas());
+    const nuevas = await getCatalogoMarcas();
+    setMarcas(nuevas);
     setMsg('Orden restablecido: rubro y nombre.');
+    await subirOrden(nuevas);
   };
 
   // AC-CAT-7: ofertas por bulto de cada producto (se editan acá y se guardan en el producto).
@@ -135,6 +160,49 @@ const Catalogo = () => {
     await recargar?.();
   };
 
+  // AC-CAT-10: actualizar SOLO precios desde un Excel. No crea productos ni toca el orden del PDF,
+  // las marcas, las ofertas ni las fotos; con el PIN sube los precios y la tienda web los toma sola.
+  const precioRef = useRef(null);
+  const [precioRes, setPrecioRes] = useState(null);
+  const actualizarPrecios = async (file) => {
+    if (!file) return;
+    setOcupado(true); setMsg('Leyendo el Excel...'); setPrecioRes(null);
+    try {
+      const { filas, origen } = await leerFilasArchivo(file);
+      const existentes = await getProductos();
+      const plan = planificarImportacion(filas, 'productos', {
+        existentes, ...(origen === 'csv' ? { celdasDeMas: true, fechaCorta: 'dmy' } : { celdasDeMas: false, fechaCorta: 'mdy' }),
+      });
+      if (!plan.ok) { setMsg(plan.error); return; }
+      const r = cambiosSoloPrecios(plan.entradas);
+      for (const c of r.cambios) await updateProducto(c.nuevo);
+      let subida = '';
+      if (r.cambios.length) {
+        if (!pin) subida = ' Quedaron guardados en este equipo: ingresá tu PIN y tocá "Subir precios a la tienda" para que la tienda web los vea.';
+        else {
+          const s = await subirProductosConPin(pin);
+          subida = s?.ok === false ? ` Guardados acá; no se pudo subir: ${s.mensaje}` : ' Subidos: la tienda web ya muestra los precios nuevos.';
+        }
+      }
+      setPrecioRes(r);
+      setMsg(`${textoResumenPrecios(r)}${subida} El orden del PDF no se tocó.`);
+      await recargar?.();
+    } catch (e) {
+      setMsg(`No se pudo leer el Excel: ${e.message}`);
+    } finally {
+      setOcupado(false);
+      if (precioRef.current) precioRef.current.value = '';
+    }
+  };
+  const subirPrecios = async () => {
+    if (!pin) { setMsg('Ingresá tu PIN de admin para subir los precios.'); return; }
+    setOcupado(true);
+    try {
+      const s = await subirProductosConPin(pin);
+      setMsg(s?.ok === false ? `No se pudo subir: ${s.mensaje}` : 'Precios subidos: la tienda web ya los muestra.');
+    } finally { setOcupado(false); }
+  };
+
   const generar = async () => {
     setOcupado(true); setMsg('');
     try {
@@ -184,6 +252,28 @@ const Catalogo = () => {
         )}
       </div>
 
+      <div className="card" style={{ marginBottom: 12 }} data-testid="catalogo-precios">
+        <div style={{ fontWeight: 700, marginBottom: 4 }}>Actualizar solo precios (Excel)</div>
+        <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 8 }}>
+          Subí la lista nueva: se cambian únicamente los precios de los productos que ya existen (por código). No se agregan productos y el orden, las ofertas, las marcas y las fotos del PDF quedan igual. Después generá el PDF y la tienda web ya tiene los precios nuevos.
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <label className="btn btn-primary btn-sm" style={{ cursor: 'pointer' }}>
+            📂 Elegir Excel de precios
+            <input ref={precioRef} type="file" accept=".xlsx,.xls,.csv" hidden disabled={ocupado} data-testid="catalogo-precios-archivo" onChange={(e) => actualizarPrecios(e.target.files[0])} />
+          </label>
+          <button className="btn btn-ghost btn-sm" disabled={ocupado} onClick={subirPrecios} data-testid="catalogo-precios-subir">Subir precios a la tienda</button>
+        </div>
+        {precioRes && precioRes.cambios.length > 0 && (
+          <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text2)' }} data-testid="catalogo-precios-detalle">
+            {precioRes.cambios.slice(0, 8).map((c) => (
+              <div key={c.existente.id}>{c.existente.codigo} · {c.existente.nombre}: {c.detalle.map((d) => `${formatoPrecio(d.antes)} → ${formatoPrecio(d.despues)}`).join(' | ')}</div>
+            ))}
+            {precioRes.cambios.length > 8 && <div>… y {precioRes.cambios.length - 8} más</div>}
+          </div>
+        )}
+      </div>
+
       <div className="card" style={{ marginBottom: 12 }}>
         <div style={{ fontWeight: 700, marginBottom: 8 }}>Generar PDF</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -210,6 +300,7 @@ const Catalogo = () => {
         {puedeOrdenar
           ? <span>Arrastrá los productos (☰) o usá ▲▼ para cambiar el orden en que salen en el PDF.</span>
           : <span>Para ordenar, elegí el filtro "Todos" y vaciá el buscador.</span>}
+        <button className="btn btn-ghost btn-sm" onClick={() => subirOrden(marcas, true)} data-testid="catalogo-orden-subir">Subir orden a la tienda</button>
         {puedeOrdenar && <button className="btn btn-ghost btn-sm" onClick={restablecerOrden} data-testid="catalogo-orden-reset">Orden por rubro y nombre</button>}
       </div>
 

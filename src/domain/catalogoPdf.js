@@ -274,3 +274,33 @@ export const nombreArchivoCatalogo = (ahora = new Date(), marca = 'Catalogo') =>
   const slug = textoPdfSeguro(marca).replace(/[^A-Za-z0-9]+/g, '') || 'Catalogo';
   return `Catalogo-${slug}-${ahora.getFullYear()}-${p(ahora.getMonth() + 1)}-${p(ahora.getDate())}_${p(ahora.getHours())}-${p(ahora.getMinutes())}-${p(ahora.getSeconds())}.pdf`;
 };
+
+// ---- AC-CAT-11: el orden del PDF se guarda también en el servidor (migración 030) ----
+
+// Lista [{ id, orden }] de los productos con puesto manual, lista para la RPC admin_guardar_orden_catalogo.
+export const ordenParaServidor = (productos = [], marcas = []) => {
+  const mapa = indexarMarcas(marcas);
+  const vivos = new Set((Array.isArray(productos) ? productos : []).map((p) => String(p.id)));
+  const filas = [];
+  mapa.forEach((m, id) => {
+    if (m.orden && vivos.has(id) && /^[0-9]{1,15}$/.test(id)) filas.push({ id: Number(id), orden: m.orden });
+  });
+  return filas.sort((a, b) => a.orden - b.orden);
+};
+
+// Marcas locales resultantes de aplicar el orden del servidor ({ "12": 1, ... }): conserva Oculto/Sin stock,
+// reemplaza TODOS los puestos. Devuelve solo las marcas que hay que escribir (cambiaron o hay que limpiar).
+export const marcasConOrdenDelServidor = (marcas = [], ordenServidor = {}) => {
+  const srv = ordenServidor && typeof ordenServidor === 'object' ? ordenServidor : {};
+  const mapa = indexarMarcas(marcas);
+  const ids = new Set([...mapa.keys(), ...Object.keys(srv)]);
+  const salida = [];
+  ids.forEach((id) => {
+    const previa = mapa.get(id) || { ...marcaCatalogoVacia(Number.isNaN(Number(id)) ? id : Number(id)) };
+    const { orden: _viejo, ...resto } = previa;
+    const nuevo = ordenValido(srv[id]);
+    if ((previa.orden ?? null) === nuevo) return;
+    salida.push(nuevo === null ? resto : { ...resto, orden: nuevo });
+  });
+  return salida;
+};

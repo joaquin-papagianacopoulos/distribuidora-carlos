@@ -3,9 +3,11 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { subirImagenTienda } from './tiendaConfigService';
 import { subirProductosConPin } from './productosAdminService';
-import { updateProducto } from '../db';
+import { updateProducto, getCatalogoMarcas, putCatalogoMarca } from '../db';
+import { supabase } from '../lib/supabase';
+import { credencialesAdminProductos } from './productosAdminService';
 import {
-  armarCatalogo, paginar, layoutPagina, formatoPrecio, textoPdfSeguro, partirEnRenglones, nombreArchivoCatalogo,
+  ordenParaServidor, marcasConOrdenDelServidor, armarCatalogo, paginar, layoutPagina, formatoPrecio, textoPdfSeguro, partirEnRenglones, nombreArchivoCatalogo,
 } from '../domain/catalogoPdf';
 
 const LADO_MAX = 1000; // px: alcanza para 4 columnas y mantiene cada foto bien por debajo de 2 MB
@@ -137,4 +139,37 @@ export const generarCatalogoPdf = async (productos, marcas, opciones = {}) => {
   const bytes = await doc.save();
   const file = new File([bytes], nombreArchivoCatalogo(new Date(), titulo), { type: 'application/pdf' });
   return { file, paginas: paginas.length, productos: items.length, sinFotoDescargable: fallidas };
+};
+
+// AC-CAT-11: el orden del PDF viaja al servidor (migración 030) para que no se pierda y la tienda lo use.
+export const MSG_FALTA_030 = 'Falta aplicar la migración 030 en Supabase: el orden queda solo en este equipo.';
+const falta030 = (error) => ['PGRST202', '42883', '42P01'].includes(String(error?.code));
+
+export const subirOrdenCatalogo = async (pin, productos, marcas) => {
+  const cr = await credencialesAdminProductos(pin);
+  if (!cr.ok) return cr;
+  try {
+    const { data, error } = await supabase.rpc('admin_guardar_orden_catalogo', {
+      p_admin_id: cr.cred.p_admin_id, p_admin_pin: cr.cred.p_admin_pin, p_orden: ordenParaServidor(productos, marcas),
+    });
+    if (error) return falta030(error) ? { ok: false, motivo: 'falta_migracion', mensaje: MSG_FALTA_030 } : { ok: false, motivo: 'red', mensaje: 'No se pudo subir el orden ahora.' };
+    if (data?.ok === false) return { ok: false, motivo: data.motivo, mensaje: data.motivo === 'no_autorizado' ? 'PIN incorrecto o sin permiso de admin.' : 'El servidor rechazó el orden.' };
+    return { ok: true, guardados: data?.guardados ?? 0 };
+  } catch {
+    return { ok: false, motivo: 'red', mensaje: 'No se pudo subir el orden ahora.' };
+  }
+};
+
+// Baja el orden del servidor y lo aplica a las marcas locales. Devuelve { ok, aplicados, hayOrden }.
+export const bajarOrdenCatalogo = async () => {
+  try {
+    const { data, error } = await supabase.rpc('tienda_orden_catalogo');
+    if (error || !data || data.ok === false) return { ok: false, faltaMigracion: falta030(error) };
+    const srv = data.orden && typeof data.orden === 'object' ? data.orden : {};
+    const cambios = marcasConOrdenDelServidor(await getCatalogoMarcas(), srv);
+    for (const m of cambios) await putCatalogoMarca(m);
+    return { ok: true, aplicados: cambios.length, hayOrden: Object.keys(srv).length > 0 };
+  } catch {
+    return { ok: false };
+  }
 };

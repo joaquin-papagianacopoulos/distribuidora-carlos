@@ -173,7 +173,8 @@ const mapPedidoRemoto = (r, local = null) => {
     remoteUpdatedAt: r.updated_at ?? local?.remoteUpdatedAt ?? null,
     borrado: ['cancelado', 'eliminado', 'borrado'].includes(String(estado).toLowerCase()),
     synced: true,
-    createdAt: local?.createdAt ?? Date.now(),
+    // AC-WEB-9: un pedido web que se baja tarde muestra la hora en que realmente se hizo (created_at del servidor).
+    createdAt: local?.createdAt ?? ((r.origen === 'web' && Number.isFinite(Date.parse(r.created_at))) ? Date.parse(r.created_at) : Date.now()),
     updatedAt: Date.now(),
   });
 };

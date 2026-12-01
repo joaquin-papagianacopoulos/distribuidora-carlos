@@ -316,7 +316,9 @@ export function filtrarCatalogo(cat, { q = '', rubros = [], marcas = [], orden =
   const copia = [...items];
   if (ord === 'precio_asc') copia.sort((a, b) => (a.precio - b.precio) || porNombre(a, b));
   else if (ord === 'precio_desc') copia.sort((a, b) => (b.precio - a.precio) || porNombre(a, b));
-  else if (ord === 'nombre' || tokens(q).length === 0) copia.sort(porNombre);
+  else if (ord === 'nombre') copia.sort(porNombre);
+  // AC-CAT-11: sin búsqueda, el orden del catálogo PDF (los que tienen puesto primero) y después por nombre.
+  else if (tokens(q).length === 0) copia.sort((a, b) => ((a.ordenCatalogo || Infinity) === (b.ordenCatalogo || Infinity) ? 0 : (a.ordenCatalogo || Infinity) < (b.ordenCatalogo || Infinity) ? -1 : 1) || porNombre(a, b));
   else copia.sort((a, b) => (puntaje(b, q) - puntaje(a, q)) || porNombre(a, b));
   return { items: copia, contadores };
 }

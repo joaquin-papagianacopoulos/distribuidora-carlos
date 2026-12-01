@@ -7,8 +7,9 @@ import { addCliente } from '../db';
 import ClienteForm from '../components/ClienteForm';
 import {
   filtrarHistorialWeb, contarPorRevisar, estadoBandeja, sugerirClientes, vendedorAlAceptar,
-  validarAccionWeb, clienteDesdeContacto, armarItemsAceptar,
+  validarAccionWeb, clienteDesdeContacto, armarItemsAceptar, resumenBandejaWeb, tiempoRelativo, buscarPedidosWeb,
 } from '../domain/pedidosWeb';
+import './PedidosWeb.css';
 import { filtrarActivos, vendedoresParaSelector } from '../domain/vendedores';
 import { esAdmin } from '../domain/permisos';
 import { hoyISO } from '../domain/validacion';
@@ -16,7 +17,13 @@ import { normalizePedidoFecha } from '../utils/pedidos';
 import { encolarAccion, sincronizarAcciones, cargarAcciones, hayPinEnMemoria, cargarContactos } from '../services/pedidosWebService';
 
 const ETIQUETA_ESTADO = { por_revisar: 'Por revisar', pendiente_subir: 'Pendiente de subir', aceptado: 'Aceptado', rechazado: 'Rechazado' };
-const FILTROS = [['por_revisar', 'Por revisar'], ['aceptado', 'Aceptados'], ['rechazado', 'Rechazados'], ['todos', 'Todos']];
+
+const CLASE_ESTADO = { por_revisar: 'pw-b-revisar', pendiente_subir: 'pw-b-pend', aceptado: 'pw-b-ok', rechazado: 'pw-b-no' };
+const ICONO_ESTADO = { por_revisar: '🕒', pendiente_subir: '⏳', aceptado: '✅', rechazado: '⛔' };
+const iniciales = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+const soloNum = (t) => String(t || '').replace(/\D/g, '');
+const waLink = (tel) => { const d = soloNum(tel); return d.length >= 8 ? `https://wa.me/${d.startsWith('54') ? d : `54${d.replace(/^0/, '')}`}` : null; };
+const mapaLink = (c) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([c.direccion, c.ciudad, c.provincia].filter(Boolean).join(', '))}`;
 
 const pesos = (n) => `$${Number(n || 0).toLocaleString('es-AR')}`;
 const fechaHora = (ms) => (ms ? new Date(ms).toLocaleString('es-AR') : '');
@@ -83,9 +90,10 @@ const Detalle = ({ pedido, acciones, clientes, vendedores, productos, onResuelto
   };
 
   return (
-    <div className="card" style={{ marginTop: 10 }} data-testid="detalle-pedido-web">
+    <div className="card pw-detalle" data-testid="detalle-pedido-web">
+      <div className="pw-seccion">Datos del pedido</div>
       <div style={{ fontWeight: 700 }}>{contacto.nombre || pedido.clienteNombre}</div>
-      <div style={{ fontSize: 13, color: 'var(--text2)', lineHeight: 1.6 }} data-testid="contacto-web">
+      <div className="pw-contacto" data-testid="contacto-web">
         Fecha {pedido.fecha} · Vendedor del link: {pedido.vendedor && pedido.vendedor !== 'WEB' ? pedido.vendedor : 'sin vendedor (link general)'}
         {(!pedido.vendedor || pedido.vendedor === 'WEB') && <span className="badge badge-pending" data-testid="badge-sin-vendedor" style={{ marginLeft: 6 }}>Sin vendedor</span>}<br />
         {pedido.webContacto ? (
@@ -96,10 +104,17 @@ const Detalle = ({ pedido, acciones, clientes, vendedores, productos, onResuelto
           </>
         ) : <span data-testid="contacto-no-disponible">Datos de contacto no disponibles{avisoContacto ? `: ${avisoContacto}` : ' todavía'}.</span>}
       </div>
+      {pedido.webContacto ? (
+        <div className="pw-acciones">
+          {contacto.telefono ? <a className="pw-chip" href={`tel:${soloNum(contacto.telefono)}`}>📞 Llamar</a> : null}
+          {contacto.telefono && waLink(contacto.telefono) ? <a className="pw-chip" href={waLink(contacto.telefono)} target="_blank" rel="noopener noreferrer">💬 WhatsApp</a> : null}
+          {contacto.direccion ? <a className="pw-chip" href={mapaLink(contacto)} target="_blank" rel="noopener noreferrer">📍 Ver en el mapa</a> : null}
+        </div>
+      ) : null}
 
-      <div style={{ marginTop: 10, fontWeight: 600 }}>Renglones</div>
+      <div className="pw-seccion">Renglones <span className="pw-sub">({items.length} · {items.reduce((a, it) => a + (Number(it.cantidad) || 0), 0)} u.)</span></div>
       {items.map((it, i) => (
-        <div key={`${it.productoId}-${i}`} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0' }} data-testid="renglon-web">
+        <div key={`${it.productoId}-${i}`} className="pw-renglon" data-testid="renglon-web">
           <div style={{ flex: 1, fontSize: 14 }}>
             {it.nombre}
             {it.bultos ? <span style={{ color: 'var(--text3)' }}> · {it.bultos} {it.bultoNombre || 'Bulto'} ({it.bultos * it.bultoX} u.)</span> : null}
@@ -117,7 +132,7 @@ const Detalle = ({ pedido, acciones, clientes, vendedores, productos, onResuelto
           {calculo.avisos.map(a => `${a.nombre}: ${a.cantidad} u. no es múltiplo de ${a.bultoX}`).join(' · ')} (como admin podés aceptarlo igual)
         </div>
       ) : null}
-      <div style={{ fontWeight: 700, margin: '8px 0' }} data-testid="total-web">Total {pesos(editable ? calculo.total : pedido.total)}</div>
+      <div className="pw-total" data-testid="total-web">Total {pesos(editable ? calculo.total : pedido.total)}</div>
 
       {resueltoPorOtro ? (
         <div role="alert" className="card" style={{ background: 'var(--accent-dim)' }} data-testid="ya-resuelto">
@@ -134,7 +149,7 @@ const Detalle = ({ pedido, acciones, clientes, vendedores, productos, onResuelto
 
       {editable ? (
         <>
-          <div style={{ marginTop: 10, fontWeight: 600 }}>Cliente</div>
+          <div className="pw-seccion">Cliente</div>
           {cliente ? (
             <div data-testid="cliente-vinculado">
               Vinculado a <strong>{cliente.nombre}</strong>{cliente.zona ? ` · zona ${cliente.zona}` : ''}{' '}
@@ -221,6 +236,7 @@ const PedidosWeb = () => {
   const [pin, setPin] = useState('');
   const [aviso, setAviso] = useState('');
   const [avisoContacto, setAvisoContacto] = useState('');
+  const [buscar, setBuscar] = useState('');
 
   const refrescar = useCallback(async () => {
     try { setAcciones((await cargarAcciones()) || []); } catch { setAcciones([]); }
@@ -247,7 +263,8 @@ const PedidosWeb = () => {
     );
   }
 
-  const lista = filtrarHistorialWeb(pedidos, filtro);
+  const resumen = resumenBandejaWeb(pedidos);
+  const lista = buscarPedidosWeb(filtrarHistorialWeb(pedidos, filtro), buscar);
   const pendientesSubir = acciones.filter(a => a.pendingSync).length;
 
   const subirAhora = async () => {
@@ -257,9 +274,31 @@ const PedidosWeb = () => {
     setAviso(r.ok ? 'Acciones subidas.' : r.mensaje);
   };
 
+  const TARJETAS = [
+    ['por_revisar', 'Por revisar', '🕒'], ['aceptado', 'Aceptados', '✅'], ['rechazado', 'Rechazados', '⛔'], ['todos', 'Todos', '🛒'],
+  ];
+
   return (
-    <div className="page">
+    <div className="page pw">
       <h1 className="page-title">Pedidos web <span data-testid="contador-web">({contarPorRevisar(pedidos)})</span></h1>
+
+      <div className="pw-tablero" data-testid="tablero-web">
+        {TARJETAS.map(([k, label, ico]) => (
+          <button key={k} type="button" className={`pw-stat pw-stat-${k} ${filtro === k ? 'activo' : ''}`}
+            onClick={() => { setFiltro(k); setSel(null); }} data-testid={`filtro-${k}`} aria-pressed={filtro === k}>
+            <span className="pw-stat-ico">{ico}</span>
+            <span className="pw-stat-num">{resumen[k].cant}</span>
+            <span className="pw-stat-lbl">{label}</span>
+            <span className="pw-stat-monto">{pesos(resumen[k].total)}</span>
+          </button>
+        ))}
+      </div>
+
+      {contarPorRevisar(pedidos) > 0 && filtro !== 'por_revisar' ? (
+        <button type="button" className="pw-alerta" onClick={() => { setFiltro('por_revisar'); setSel(null); }}>
+          🔔 Tenés {contarPorRevisar(pedidos)} pedido(s) nuevo(s) por revisar — tocá para verlos
+        </button>
+      ) : null}
 
       {pendientesSubir > 0 || !hayPinEnMemoria() ? (
         <div className="card" data-testid="subida-web">
@@ -272,25 +311,35 @@ const PedidosWeb = () => {
         </div>
       ) : null}
 
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '10px 0' }}>
-        {FILTROS.map(([k, label]) => (
-          <button key={k} type="button" className={`btn btn-sm ${filtro === k ? 'btn-primary' : 'btn-ghost'}`} style={{ width: 'auto' }}
-            onClick={() => { setFiltro(k); setSel(null); }} data-testid={`filtro-${k}`}>{label}</button>
-        ))}
-      </div>
+      <input className="input pw-buscar" type="search" placeholder="🔍 Buscar por cliente, teléfono, vendedor o producto"
+        value={buscar} onChange={e => setBuscar(e.target.value)} data-testid="buscar-web" />
 
       {lista.length === 0 ? <div className="empty-state"><div className="empty-text">No hay pedidos en esta lista</div></div> : null}
       {lista.map(p => {
         const estado = estadoBandeja(p, acciones);
+        const nombre = p.webContacto?.nombre || p.clienteNombre;
+        const unidades = (p.items || []).reduce((a, it) => a + (Number(it.cantidad) || 0), 0);
+        const vend = p.vendedor && p.vendedor !== 'WEB' ? p.vendedor : '';
+        const abierto = sel === p.id;
         return (
           <div key={p.id}>
-            <div className="list-item" style={{ cursor: 'pointer' }} onClick={() => setSel(sel === p.id ? null : p.id)} data-testid="pedido-web">
-              <div style={{ flex: 1 }}>
-                <div className="list-item-name">{p.webContacto?.nombre || p.clienteNombre}</div>
-                <div className="list-item-sub">{p.fecha} · {(p.items || []).length} renglón(es) · {pesos(p.total)} · {ETIQUETA_ESTADO[estado]}</div>
+            <div className={`list-item pw-item ${abierto ? 'abierto' : ''} pw-borde-${estado}`} style={{ cursor: 'pointer' }} onClick={() => setSel(abierto ? null : p.id)} data-testid="pedido-web">
+              <div className="pw-avatar">{iniciales(nombre)}</div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="list-item-name">{nombre}</div>
+                <div className="list-item-sub">
+                  {p.fecha} · {(p.items || []).length} renglón(es) · {unidades} u. · {pesos(p.total)}
+                  {p.createdAt ? ` · ${tiempoRelativo(p.createdAt)}` : ''}
+                </div>
+                <div className="pw-meta">
+                  <span className={`pw-badge ${CLASE_ESTADO[estado]}`}>{ICONO_ESTADO[estado]} {ETIQUETA_ESTADO[estado]}</span>
+                  <span className="pw-chip-mini">{vend ? `👤 ${vend}` : 'Sin vendedor'}</span>
+                </div>
+                {!abierto ? <div className="pw-previa">{(p.items || []).slice(0, 3).map(i => i.nombre).join(' · ')}{(p.items || []).length > 3 ? ` · +${p.items.length - 3}` : ''}</div> : null}
               </div>
+              <div className="pw-monto">{pesos(p.total)}<span className="pw-flecha">{abierto ? '▲' : '▼'}</span></div>
             </div>
-            {sel === p.id ? (
+            {abierto ? (
               <Detalle key={p.id} pedido={p} acciones={acciones} clientes={clientes} vendedores={vendedores} productos={productos} onResuelto={refrescar} pin={pin} avisoContacto={avisoContacto} />
             ) : null}
           </div>

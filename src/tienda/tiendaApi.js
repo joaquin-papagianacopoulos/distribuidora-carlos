@@ -14,7 +14,14 @@ export async function cargarCatalogo() {
   try {
     const { data, error } = await supabase.rpc('tienda_catalogo');
     if (error || !data || data.ok === false) return { ok: false, mensaje: 'No pudimos cargar el catálogo. Probá de nuevo.' };
-    return { ok: true, productos: Array.isArray(data.productos) ? data.productos : [], config: data.config || {} };
+    const productos = Array.isArray(data.productos) ? data.productos : [];
+    // AC-CAT-11: mismo orden que el PDF. Si falta la migración 030 o falla, queda el orden por nombre.
+    let orden = {};
+    try {
+      const o = await supabase.rpc('tienda_orden_catalogo');
+      if (!o.error && o.data && o.data.ok !== false && o.data.orden && typeof o.data.orden === 'object') orden = o.data.orden;
+    } catch { /* sin orden manual */ }
+    return { ok: true, productos: productos.map(p => (orden[String(p.id)] ? { ...p, ordenCatalogo: Number(orden[String(p.id)]) } : p)), config: data.config || {} };
   } catch {
     return { ok: false, mensaje: 'No pudimos cargar el catálogo. Probá de nuevo.' };
   }
