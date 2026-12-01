@@ -47,3 +47,17 @@
 .pw-resultado:hover { background: var(--accent-dim); }
 .pw-resultado small { color: var(--text3); }
 .pw-sin-res { padding: 10px 12px; color: var(--text3); font-size: 13px; }
+
+/* Celulares angostos: tarjeta compacta, el nombre y la vista previa nunca ensanchan la pantalla. */
+.pw-item { max-width: 100%; box-sizing: border-box; }
+.pw-item .list-item-name { overflow-wrap: anywhere; }
+.pw-detalle { max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+.pw-renglon { flex-wrap: wrap; }
+.pw-renglon > div:first-child { min-width: 140px; }
+@media (max-width: 420px) {
+  .pw-stat { padding: 10px; }
+  .pw-stat-num { font-size: 22px; }
+  .pw-avatar { width: 36px; height: 36px; font-size: 13px; }
+  .pw-item { gap: 8px; }
+  .pw-total { font-size: 18px; }
+}

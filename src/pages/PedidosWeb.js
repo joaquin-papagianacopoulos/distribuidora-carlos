@@ -340,7 +340,7 @@ const PedidosWeb = () => {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="list-item-name">{nombre}</div>
                 <div className="list-item-sub">
-                  {p.fecha} · {(p.items || []).length} renglón(es) · {unidades} u. · {pesos(p.total)}
+                  {p.fecha} · {(p.items || []).length} renglón(es) · {unidades} u.
                   {p.createdAt ? ` · ${tiempoRelativo(p.createdAt)}` : ''}
                 </div>
                 <div className="pw-meta">

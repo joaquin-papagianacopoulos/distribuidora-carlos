@@ -4,7 +4,6 @@
 // la vista previa de Configuración → Tienda (AC-POR-5), por eso no toca Supabase.
 import React, { useEffect, useState } from 'react';
 import { destinoHref, linkWhatsapp } from '../domain/tiendaPortada';
-import { filtrosAQuery } from '../domain/tienda';
 import TarjetaProducto, { imagenSegura } from './TarjetaProducto';
 import { IconoFlecha } from './ui';
 
@@ -90,9 +89,9 @@ export const Pie = ({ config }) => {
 };
 
 const Portada = ({ portada, permitirSinStock = false, onAgregar, navegar, token = '' }) => {
-  const { config = {}, banners = [], ofertas = [], destacados = [], rubros = [] } = portada || {};
+  const { config = {}, banners = [], ofertas = [], destacados = [] } = portada || {};
   const search = token ? `?v=${encodeURIComponent(token)}` : '';
-  const vacia = !config.bienvenida && banners.length === 0 && ofertas.length === 0 && destacados.length === 0 && rubros.length === 0;
+  const vacia = !config.bienvenida && banners.length === 0 && ofertas.length === 0 && destacados.length === 0;
   if (vacia) return null;
   return (
     <div className="t-portada" data-testid="portada">
@@ -107,18 +106,6 @@ const Portada = ({ portada, permitirSinStock = false, onAgregar, navegar, token 
           <Fila key={f.rubro} titulo={f.rubro} productos={f.productos} verMas={destinoHref({ tipo: 'rubro', valor: f.rubro }, token)}
             testid="fila-destacados" permitirSinStock={permitirSinStock} onAgregar={onAgregar} navegar={navegar} search={search} />
         ))}
-        {rubros.length ? (
-          <nav className="t-rubros" aria-label="Rubros" data-testid="rubros">
-            {rubros.map(r => {
-              const href = `/tienda${filtrosAQuery({ v: token, rubros: [r.rubro] })}`;
-              return (
-                <a key={r.rubro} href={href} onClick={(e) => { e.preventDefault(); navegar(href); }}>
-                  {r.rubro} <small>({r.cantidad})</small>
-                </a>
-              );
-            })}
-          </nav>
-        ) : null}
       </div>
     </div>
   );

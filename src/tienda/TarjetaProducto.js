@@ -44,7 +44,7 @@ const TarjetaProducto = ({ prod, permitirSinStock = false, onAgregar, navegar, s
         {bx && ok ? (
           <button type="button" className="t-btn t-btn-suave" data-testid="agregar-bulto-tarjeta" aria-label={`Agregar 1 bulto de ${prod.nombre}`}
             onClick={(e) => onAgregar(prod, bx, ventaPorEfectivo(prod) === 'bulto' ? 'bulto' : 'unidad', e.currentTarget)}>
-            Agregar 1 {normalizarBultoNombre(prod.bultoNombre).toLowerCase()} (+{bx} u.)
+            Agregar 1 {normalizarBultoNombre(prod.bultoNombre).toLowerCase()} <span className="t-bulto-u">(+{bx} u.)</span>
           </button>
         ) : null}
       </div>

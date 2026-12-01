@@ -421,3 +421,7 @@ a.t-linea-nombre:hover { color: var(--t-accion); }
   .t-header-fila, .t-menu-rubros, .t-main, .t-banners { max-width: 1400px; }
   .t-grilla { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
+
+/* AC-CAT-12: botón "Agregar 1 bulto" de la tarjeta: compacto y sin cortar las unidades en celulares angostos. */
+.t-card .t-btn-suave { width: 100%; margin-top: 6px; padding: 8px 6px; font-size: 13px; line-height: 1.25; }
+.t-bulto-u { white-space: nowrap; }

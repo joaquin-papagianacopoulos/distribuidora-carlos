@@ -43,7 +43,7 @@ describe('portada de la tienda', () => {
     const dest = q('[data-testid="fila-destacados"]');
     expect(dest.querySelector('h2').textContent).toBe('Bebidas');
     expect(dest.textContent).toContain('Gaseosa Cola');
-    expect(q('[data-testid="rubros"]').textContent).toMatch(/Golosinas \(2\)/);
+    expect(q('[data-testid="rubros"]')).toBeNull(); // sin botones de rubros arriba
     expect(q('[data-testid="portada"]').textContent).toContain('Hola!');
   });
 
