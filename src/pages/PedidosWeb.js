@@ -7,7 +7,7 @@ import { addCliente } from '../db';
 import ClienteForm from '../components/ClienteForm';
 import {
   filtrarHistorialWeb, contarPorRevisar, estadoBandeja, sugerirClientes, vendedorAlAceptar,
-  validarAccionWeb, clienteDesdeContacto, armarItemsAceptar, resumenBandejaWeb, tiempoRelativo, buscarPedidosWeb,
+  validarAccionWeb, clienteDesdeContacto, armarItemsAceptar, resumenBandejaWeb, tiempoRelativo, buscarPedidosWeb, buscarClientes,
 } from '../domain/pedidosWeb';
 import './PedidosWeb.css';
 import { filtrarActivos, vendedoresParaSelector } from '../domain/vendedores';
@@ -37,6 +37,7 @@ const Detalle = ({ pedido, acciones, clientes, vendedores, productos, onResuelto
   const [clienteId, setClienteId] = useState(null);
   const [creando, setCreando] = useState(false);
   const [elegido, setElegido] = useState('');
+  const [busqueda, setBusqueda] = useState('');
   const [motivo, setMotivo] = useState('');
   const [rechazando, setRechazando] = useState(false);
   const [error, setError] = useState('');
@@ -47,6 +48,7 @@ const Detalle = ({ pedido, acciones, clientes, vendedores, productos, onResuelto
   const { recargar } = useApp();
 
   const sugeridos = useMemo(() => sugerirClientes(contacto, clientes), [contacto, clientes]);
+  const resultadosBusqueda = useMemo(() => buscarClientes(clientes, busqueda), [clientes, busqueda]);
   const cliente = clienteId == null ? null : clientes.find(c => String(c.id) === String(clienteId)) || null;
   const calculo = useMemo(() => armarItemsAceptar(items, productosById, { previos: pedido.items }), [items, productosById, pedido.items]);
   const vend = vendedorAlAceptar(pedido, cliente, elegido);
@@ -164,10 +166,20 @@ const Detalle = ({ pedido, acciones, clientes, vendedores, productos, onResuelto
                   <button type="button" className="btn btn-primary btn-sm" style={{ width: 'auto' }} onClick={() => setClienteId(s.cliente.id)}>Vincular</button>
                 </div>
               ))}
-              <select className="input" aria-label="Elegir otro cliente" value="" onChange={e => e.target.value && setClienteId(clientes.find(c => String(c.id) === e.target.value)?.id)}>
-                <option value="">Elegir otro cliente...</option>
-                {clientes.map(c => <option key={c.id} value={String(c.id)}>{c.nombre}</option>)}
-              </select>
+              <input className="input" type="search" autoComplete="off" aria-label="Buscar cliente por nombre" placeholder="🔍 Buscar otro cliente por nombre, código o teléfono"
+                value={busqueda} onChange={e => setBusqueda(e.target.value)} data-testid="buscar-cliente" />
+              {busqueda.trim() ? (
+                <div className="pw-resultados" data-testid="resultados-cliente">
+                  {resultadosBusqueda.length === 0 ? <div className="pw-sin-res">No hay clientes con ese nombre.</div> : null}
+                  {resultadosBusqueda.map(c => (
+                    <button key={c.id} type="button" className="pw-resultado" data-testid="resultado-cliente"
+                      onClick={() => { setClienteId(c.id); setBusqueda(''); }}>
+                      <strong>{c.nombre}</strong>
+                      <small>{[c.codigo ? `Cód. ${c.codigo}` : '', c.zona, c.telefono].filter(Boolean).join(' · ')}</small>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <button type="button" className="btn btn-ghost btn-sm" style={{ width: 'auto', marginTop: 6 }} onClick={() => setCreando(true)} data-testid="crear-cliente">Crear cliente nuevo</button>
             </>
           )}

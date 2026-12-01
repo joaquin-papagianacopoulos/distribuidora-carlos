@@ -1,5 +1,7 @@
 // src/tienda/TarjetaProducto.js — AC-TIE-7: tarjeta del catálogo.
 import React from 'react';
+import { normalizarBultoX } from '../domain/bultos';
+import { ventaPorEfectivo, normalizarBultoNombre } from '../domain/unidadVenta';
 import { formatearPesos, textoBulto, textoPrecioBulto, hrefTienda, porcentajeOff } from '../domain/tienda';
 
 // Solo se muestran imágenes https (SEC-POR-7: sin contenido mixto): nada de http, javascript: ni data:.
@@ -16,6 +18,7 @@ const TarjetaProducto = ({ prod, permitirSinStock = false, onAgregar, navegar, s
   const precioBultoTxt = textoPrecioBulto(prod);
   const off = porcentajeOff(prod);
   const ok = puedeAgregar(prod, permitirSinStock);
+  const bx = normalizarBultoX(prod.bultoX);
   const href = hrefTienda('producto', { id: prod.id, search });
   const ir = (e) => { e.preventDefault(); navegar(href); };
   return (
@@ -37,6 +40,13 @@ const TarjetaProducto = ({ prod, permitirSinStock = false, onAgregar, navegar, s
         <button type="button" className="t-btn t-btn-primario" disabled={!ok} onClick={(e) => onAgregar(prod, undefined, undefined, e.currentTarget)}>
           {ok ? 'Agregar' : 'Sin stock'}
         </button>
+        {/* AC-CAT-12: botón "Agregar 1 bulto" directo desde el catálogo. */}
+        {bx && ok ? (
+          <button type="button" className="t-btn t-btn-suave" data-testid="agregar-bulto-tarjeta" aria-label={`Agregar 1 bulto de ${prod.nombre}`}
+            onClick={(e) => onAgregar(prod, bx, ventaPorEfectivo(prod) === 'bulto' ? 'bulto' : 'unidad', e.currentTarget)}>
+            Agregar 1 {normalizarBultoNombre(prod.bultoNombre).toLowerCase()} (+{bx} u.)
+          </button>
+        ) : null}
       </div>
     </article>
   );

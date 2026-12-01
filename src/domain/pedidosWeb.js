@@ -238,3 +238,20 @@ export function buscarPedidosWeb(pedidos, q) {
     return hay.includes(k);
   });
 }
+
+// AC-WEB-10: buscador de cliente al vincular. Cada palabra escrita tiene que aparecer (sin tildes ni mayúsculas)
+// en nombre, alias, código, teléfono o CUIT. Los que empiezan igual van primero. Máximo `max` resultados.
+export function buscarClientes(clientes, q, max = 8) {
+  const palabras = normNombre(q).split(' ').filter(Boolean);
+  if (palabras.length === 0) return [];
+  const out = [];
+  for (const c of Array.isArray(clientes) ? clientes : []) {
+    if (!c || c.borrado) continue;
+    const nombre = normNombre(c.nombre);
+    const hay = normNombre([c.nombre, c.alias, c.codigo, c.telefono, c.cuit].join(' '));
+    if (!palabras.every(p => hay.includes(p))) continue;
+    out.push({ c, prio: nombre.startsWith(palabras[0]) ? 0 : 1 });
+  }
+  out.sort((a, b) => (a.prio - b.prio) || String(a.c.nombre || '').localeCompare(String(b.c.nombre || ''), 'es'));
+  return out.slice(0, max).map(x => x.c);
+}

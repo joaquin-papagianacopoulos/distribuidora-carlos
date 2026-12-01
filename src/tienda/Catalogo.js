@@ -1,27 +1,12 @@
 // src/tienda/Catalogo.js — AC-TIE-4/5/6: encabezado fijo, buscador con debounce y grilla.
 // El buscador filtra el catálogo ya descargado: no hace consultas al servidor por tecla.
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { filtrarCatalogo, filtrosAQuery, DEBOUNCE_BUSQUEDA_MS } from '../domain/tienda';
-import { TiendaUiContext, IconoLupa, IconoCarrito } from './ui';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { filtrarCatalogo, DEBOUNCE_BUSQUEDA_MS } from '../domain/tienda';
+import { IconoLupa, IconoCarrito } from './ui';
 import TarjetaProducto from './TarjetaProducto';
-import Filtros from './Filtros';
 import Portada, { Pie } from './Portada';
 
-// Encabezado fijo tipo marketplace: franja del color de la marca con buscador,
-// carrito y, abajo, el menú de rubros (se desplaza de costado en el celular).
-const MenuRubros = ({ navegar }) => {
-  const { rubrosMenu = [], token = '' } = useContext(TiendaUiContext);
-  if (!rubrosMenu.length) return null;
-  return (
-    <nav className="t-menu-rubros" aria-label="Rubros">
-      {rubrosMenu.map(r => {
-        const href = `/tienda${filtrosAQuery({ v: token, rubros: [r] })}`;
-        return <a key={r} href={href} onClick={(e) => { e.preventDefault(); navegar(href); }}>{r}</a>;
-      })}
-    </nav>
-  );
-};
-
+// Encabezado fijo tipo marketplace: franja del color de la marca con buscador y carrito.
 export const Encabezado = ({ texto, onTexto, cantidadCarrito, navegar, search, nombreTienda, logo }) => {
   const entrada = useRef(null);
   const irABuscar = (q) => {
@@ -58,14 +43,12 @@ export const Encabezado = ({ texto, onTexto, cantidadCarrito, navegar, search, n
           <span className="t-contador" data-testid="contador-carrito">{cantidadCarrito}</span>
         </a>
       </div>
-      <MenuRubros navegar={navegar} />
     </header>
   );
 };
 
 const Catalogo = ({ productos, config, filtros, onFiltros, onAgregar, navegar, cantidadCarrito, cargando, error, nombreTienda, logo, portada }) => {
   const [texto, setTexto] = useState(filtros.q);
-  const [panel, setPanel] = useState(false);
   const search = filtros.v ? `?v=${encodeURIComponent(filtros.v)}` : '';
 
   // Debounce: la URL y el filtro se actualizan recién cuando el cliente deja de tipear.
@@ -75,7 +58,7 @@ const Catalogo = ({ productos, config, filtros, onFiltros, onAgregar, navegar, c
     return () => clearTimeout(t);
   }, [texto, filtros, onFiltros]);
 
-  const { items, contadores } = useMemo(() => filtrarCatalogo(productos, filtros), [productos, filtros]);
+  const { items } = useMemo(() => filtrarCatalogo(productos, filtros), [productos, filtros]);
   // REQ-POR (AC-POR-1): la portada se muestra en el inicio, sin búsqueda ni filtros activos.
   const enInicio = !filtros.q && !texto && filtros.rubros.length === 0 && filtros.marcas.length === 0 && !filtros.ofertas;
 
@@ -89,7 +72,6 @@ const Catalogo = ({ productos, config, filtros, onFiltros, onAgregar, navegar, c
         {filtros.ofertas ? (
           <p className="t-chip-activo">Mostrando ofertas <button type="button" className="t-btn-link" onClick={() => onFiltros({ ...filtros, ofertas: false })}>Quitar</button></p>
         ) : null}
-        <Filtros filtros={filtros} contadores={contadores} abierto={panel} onToggle={() => setPanel(p => !p)} onCambio={onFiltros} cantidad={items.length} />
         <div className="t-resultados">
           <p className="t-contador-resultados" data-testid="contador-resultados">{items.length} {items.length === 1 ? 'producto' : 'productos'}</p>
           {cargando ? <p>Cargando catálogo...</p> : null}

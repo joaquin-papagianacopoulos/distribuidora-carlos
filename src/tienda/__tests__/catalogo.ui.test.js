@@ -69,26 +69,27 @@ describe('catálogo de la tienda', () => {
     expect(cargarCatalogo).toHaveBeenCalledTimes(1);
   });
 
-  it('AC-TIE-6 filtro por rubro con contador, panel desplegable y URL compartible', async () => {
+  it('AC-TIE-6 la tienda no muestra filtros arriba (ni panel ni menú de rubros)', async () => {
     await abrir();
-    const panel = m.cont.querySelector('[data-testid="panel-filtros"]');
-    expect(panel.className).not.toContain('abierto');
-    await click(m.cont.querySelector('.t-filtros-toggle'));
-    expect(panel.className).toContain('abierto');
-    const chk = Array.from(m.cont.querySelectorAll('input[name="rubro"]')).find(i => i.parentElement.textContent.includes('Golosinas'));
-    expect(chk.parentElement.textContent).toContain('(3)');
-    await click(chk);
-    expect(m.cont.querySelectorAll('[data-testid="tarjeta-producto"]').length).toBe(3);
-    expect(window.location.search).toContain('rubro=Golosinas');
+    expect(m.cont.querySelector('[data-testid="panel-filtros"]')).toBeNull();
+    expect(m.cont.querySelector('.t-filtros-toggle')).toBeNull();
+    expect(m.cont.querySelector('.t-menu-rubros')).toBeNull();
+    expect(m.cont.querySelector('select[aria-label="Ordenar por"]')).toBeNull();
   });
 
-  it('AC-TIE-6 los filtros de la URL se aplican al abrir (sobreviven a recargar) y se combinan con la búsqueda', async () => {
+  it('AC-TIE-6 los parámetros de la URL (rubro, búsqueda, orden) siguen aplicándose al abrir', async () => {
     await abrir('/tienda?rubro=Golosinas&q=alfajor&orden=precio_asc');
-    expect(nombres().sort()).toEqual(['Alfajor Chocolate', 'Alfajor Triple']);
-    expect(m.cont.querySelectorAll('[data-testid="tarjeta-producto"]').length).toBe(2);
+    expect(nombres()).toEqual(['Alfajor Triple', 'Alfajor Chocolate']);
     expect(m.cont.querySelector('header input[type="search"]').value).toBe('alfajor');
-    expect(m.cont.querySelector('select[aria-label="Ordenar por"]').value).toBe('precio_asc');
-    expect(nombres()[0]).toBe('Alfajor Triple'); // $0,10 antes que $500
+  });
+
+  it('AC-CAT-12 la tarjeta con bulto tiene "Agregar 1 bulto" y suma las unidades del bulto', async () => {
+    await abrir();
+    const btn = m.cont.querySelector('[data-testid="agregar-bulto-tarjeta"]');
+    expect(btn).not.toBeNull();
+    expect(btn.textContent).toMatch(/\(\+\d+ u\.\)/);
+    await click(btn);
+    expect(m.cont.querySelector('[data-testid="contador-carrito"]').textContent).toBe('1');
   });
 
   it('AC-TIE-8 detalle compartible con selector de cantidad, modo bulto y productos del mismo rubro', async () => {

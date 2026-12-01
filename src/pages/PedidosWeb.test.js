@@ -190,7 +190,8 @@ describe('bandeja Pedidos web', () => {
   it('AC-WEB-4 sin vendedor en el link ni en la ficha, el admin lo elige antes de aceptar', async () => {
     await abrir();
     await abrirDetalle();
-    await escribir(m.cont.querySelector('select[aria-label="Elegir otro cliente"]'), '8');
+    await escribir(m.cont.querySelector('[data-testid="buscar-cliente"]'), 'otro cli');
+    await click(m.cont.querySelector('[data-testid="resultado-cliente"]'));
     expect(m.cont.querySelector('select[aria-label="Vendedor"]')).toBeTruthy();
     expect(m.cont.querySelector('[data-testid="aceptar-web"]').disabled).toBe(true);
     await escribir(m.cont.querySelector('select[aria-label="Vendedor"]'), 'Ana');

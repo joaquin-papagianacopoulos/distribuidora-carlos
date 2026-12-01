@@ -86,3 +86,15 @@ describe('orden del PDF en el servidor (AC-CAT-11)', () => {
     expect(filtrarCatalogo(cat, { orden: 'nombre' }).items.map(p => p.id)).toEqual([4, 3, 2, 1]);
   });
 });
+
+import { buscarClientes } from '../pedidosWeb';
+describe('buscador de cliente (AC-WEB-10)', () => {
+  const cl = [{ id: 1, nombre: 'Kiosco El Sol', codigo: '10' }, { id: 2, nombre: 'Almacén Solís', telefono: '3415551234' }, { id: 3, nombre: 'Pepe', borrado: true, codigo: 'sol' }];
+  test('busca sin tildes, todas las palabras, ignora borrados', () => {
+    expect(buscarClientes(cl, 'sol').map(c => c.id)).toEqual([2, 1]);
+    expect(buscarClientes(cl, 'kiosco sol').map(c => c.id)).toEqual([1]);
+    expect(buscarClientes(cl, 'almacen').map(c => c.id)).toEqual([2]);
+    expect(buscarClientes(cl, '5551234').map(c => c.id)).toEqual([2]);
+    expect(buscarClientes(cl, '  ')).toEqual([]);
+  });
+});
