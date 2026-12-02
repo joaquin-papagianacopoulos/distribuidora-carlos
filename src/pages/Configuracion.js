@@ -1040,9 +1040,14 @@ const Configuracion = () => {
               </div>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
-              {tab !== 'vendedores' && (
-                <button className="btn-icon" onClick={() => openEdit(item)} style={{ fontSize: 14 }}>✏</button>
-              )}
+              {/* Admin: editar vendedor (nombre, zona, permiso y PIN, confirmado con su PIN de admin). */}
+              <button
+                className="btn-icon"
+                onClick={() => openEdit(item)}
+                style={{ fontSize: 14 }}
+                data-testid={tab === 'vendedores' ? `editar-vendedor-${item.id}` : undefined}
+                title={tab === 'vendedores' ? 'Editar vendedor y PIN' : undefined}
+              >✏</button>
               {tab === 'vendedores' && (
                 <button
                   type="button"
