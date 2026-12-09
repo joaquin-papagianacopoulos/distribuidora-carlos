@@ -4,6 +4,7 @@ import { sinPinLocal, tieneCamposSecretos } from '../domain/vendedores';
 
 import { huellaProductoSync } from '../domain/productosRpc';
 import { cambioDePrecio } from '../domain/precios';
+import { nuevoIdRegistro, nuevaAltaUuid } from '../domain/idsRegistros';
 const DB_NAME = 'distribuidoraDB';
 // v6 — S-COM-13: se quita el PIN en texto plano de los vendedores locales.
 // v7 — REQ-COMR: store comisionesRubro (% por vendedor y rubro). Solo se agrega.
@@ -279,7 +280,8 @@ export const addProductoLocal = async (p, { usuario = null } = {}) => {
   return new Promise((res, rej) => {
     const t = d.transaction(['productos', 'cambiosPrecio'], 'readwrite');
     let nuevoId;
-    const req = t.objectStore('productos').add({ ...p, createdAt: Date.now(), pendingSync: true });
+    // REQ-IDS (AC-IDS-1): id por reloj + azar, no autoIncrement (ver addCliente).
+    const req = t.objectStore('productos').add({ ...p, id: p?.id ?? nuevoIdRegistro(), createdAt: Date.now(), pendingSync: true });
     req.onsuccess = () => {
       nuevoId = req.result;
       const cambio = cambioDePrecio(null, { ...p, id: nuevoId }, { usuario });
@@ -381,12 +383,57 @@ export const getClientes = async () => {
   });
 };
 
+// REQ-IDS (AC-IDS-1): el id ya no sale del autoIncrement (dos equipos generaban el mismo y
+// uno pisaba al otro en Supabase). Id grande por reloj + azar y altaUuid propio del alta.
 export const addCliente = async (c) => {
   const store = await tx('clientes', 'readwrite');
   return new Promise((res, rej) => {
-    const req = store.add({ ...c, pendingSync: true, createdAt: Date.now(), updatedAt: Date.now() });
+    const req = store.add({
+      ...c,
+      id: c?.id ?? nuevoIdRegistro(),
+      altaUuid: c?.altaUuid ?? nuevaAltaUuid(),
+      pendingSync: true,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
     req.onsuccess = () => res(req.result);
     req.onerror = () => rej(req.error);
+  });
+};
+
+// REQ-IDS (AC-IDS-2/3): el id del cliente ya es de OTRO cliente en Supabase. Se le da un id
+// nuevo (y altaUuid nuevo) y se actualizan los pedidos y deudas de ESTE dispositivo que
+// todavia no se subieron. Todo en una transaccion: o se re-numera todo o nada.
+export const renumerarCliente = async (idViejo, { idNuevo = nuevoIdRegistro(), altaUuid = nuevaAltaUuid() } = {}) => {
+  const d = await getDB();
+  return new Promise((res, rej) => {
+    const t = d.transaction(['clientes', 'pedidos', 'deudas'], 'readwrite');
+    const cs = t.objectStore('clientes');
+    let resultado = null;
+    const g = cs.get(idViejo);
+    g.onsuccess = () => {
+      const c = g.result;
+      if (!c) return;
+      cs.delete(idViejo);
+      cs.add({ ...c, id: idNuevo, altaUuid, pendingSync: true, extrasDirty: true, updatedAt: Date.now() });
+      resultado = { idViejo, idNuevo };
+      const mismo = (x) => x !== null && x !== undefined && String(x) === String(idViejo);
+      const ps = t.objectStore('pedidos');
+      ps.getAll().onsuccess = (e) => {
+        for (const p of e.target.result || []) {
+          if (mismo(p.clienteId) && !p.synced) ps.put({ ...p, clienteId: idNuevo });
+        }
+      };
+      const ds = t.objectStore('deudas');
+      ds.getAll().onsuccess = (e) => {
+        for (const x of e.target.result || []) {
+          if (mismo(x.clienteId) && !x.synced) ds.put({ ...x, clienteId: idNuevo });
+        }
+      };
+    };
+    t.oncomplete = () => res(resultado);
+    t.onerror = () => rej(t.error);
+    t.onabort = () => rej(t.error);
   });
 };
 

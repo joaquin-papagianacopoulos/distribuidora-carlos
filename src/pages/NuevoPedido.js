@@ -3,6 +3,8 @@ import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import { useApp } from '../hooks/useAppContext';
 import { fuzzySearch, getTodayStr, formatFecha, searchProductos } from '../utils/fuzzy';
 import { addCliente, updateCliente } from '../db';
+import { claveNombreCliente } from '../domain/idsRegistros';
+import { buscarClienteEnNube } from '../sync/syncService';
 import { direccionExacta, mensajeDireccion } from '../domain/direccion';
 import { crearPedidoOnlineFirst, editarPedidoOnlineFirst } from '../services/pedidoRepository';
 import { nuevoClientUuid } from '../domain/pedidosIdempotencia';
@@ -297,7 +299,7 @@ const ItemRow = ({ item, producto, puedeBulto = false, avisos = [], etiquetaStoc
 
 // pedidoEditarId (REQ-EDP): id local del pedido a editar; null = pedido nuevo. onFinEdicion: vuelve a la lista.
 const NuevoPedido = ({ pedidoEditarId = null, onFinEdicion = null } = {}) => {
-  const { productos, clientes, vendedores, vendedorActual, zonaActiva, setZona, recargar, stockMap, pedidos } = useApp();
+  const { productos, clientes, vendedores, vendedorActual, zonaActiva, setZona, recargar, stockMap, pedidos, online } = useApp();
   const modoEdicion = pedidoEditarId !== null && pedidoEditarId !== undefined;
   const productosById = useMemo(() => new Map((productos || []).map(p => [String(p.id), p])), [productos]);
   const permisoNorm = Number(vendedorActual?.permiso || 2);
@@ -600,10 +602,19 @@ const NuevoPedido = ({ pedidoEditarId = null, onFinEdicion = null } = {}) => {
     const dirFinal = direccionExacta(direccion);
     if (!dirFinal.ok) { setToast({ msg: mensajeDireccion(dirFinal.motivo), type: 'error' }); return; }
     let finalClienteId = clienteId || null;
-    const norm = (s) => String(s || '').trim().toLowerCase();
-    const existente = finalClienteId
+    // AC-IDS-5: mismo nombre sin tildes, mayusculas ni signos = mismo cliente (evita duplicados).
+    const claveNombre = claveNombreCliente(nombreFinal);
+    let existente = finalClienteId
       ? (clientes || []).find(c => c.id === finalClienteId)
-      : (clientes || []).find(c => norm(c?.nombre) === norm(nombreFinal));
+      : (clientes || []).find(c => claveNombre && claveNombreCliente(c?.nombre) === claveNombre);
+    // AC-IDS-5: si no esta en este telefono, se busca en la nube antes de dar de alta uno nuevo.
+    if (!existente && !finalClienteId && online) {
+      const enNube = await buscarClienteEnNube(nombreFinal);
+      if (enNube) {
+        existente = enNube;
+        setToast({ msg: `Cliente encontrado en la nube: ${enNube.nombre}`, type: 'success' });
+      }
+    }
     if (existente && String(existente.direccion || '').trim() !== dirFinal.valor) {
       try { await updateCliente({ ...existente, direccion: dirFinal.valor }); } catch (e) { console.warn('No se pudo actualizar la dirección del cliente:', e?.message || String(e)); }
     }

@@ -53,6 +53,9 @@ jest.mock('../../lib/supabase', () => ({
         },
         select: () => api,
         range: () => api,
+        // AC-IDS-4: downloadMaestros pagina ordenado por id. Sin limit(): este Supabase falso
+        // es uno SIN la migracion 031 (la guarda alta_uuid se prueba en idsClientes.sync.test.js).
+        order: () => api,
         then: (res, rej) => Promise.resolve({ data: mockSb.remoto[table] || [], error: null }).then(res, rej),
       };
       return api;

@@ -45,7 +45,11 @@ jest.mock('../../lib/supabase', () => ({
         mockSb.upserts.push({ table, rows });
         return Promise.resolve(mockSb.upsertResp.shift() || { error: null });
       },
-      select: () => ({ range: () => Promise.resolve({ data: table === 'productos' ? mockSb.remotos : [], error: null }) }),
+      // AC-IDS-4: downloadMaestros pagina ordenado por id (select().order().range()).
+      select: () => {
+        const range = () => Promise.resolve({ data: table === 'productos' ? mockSb.remotos : [], error: null });
+        return { range, order: () => ({ range }) };
+      },
     }),
     rpc: (fn, args) => {
       mockSb.rpcs.push({ fn, args });

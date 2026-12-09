@@ -34,6 +34,7 @@ import { ACCEPT_IMPORT, rechazosVisibles } from '../domain/importacion';
 import { COLUMNAS_PLANTILLA } from '../domain/plantillas';
 import { syncProductos, buscarImagenesFaltantes, downloadMaestros } from '../sync/syncService';
 import { borrarClienteAdmin } from '../services/clientesAdminService';
+import ClientesDuplicados from '../components/ClientesDuplicados';
 import { guardarVendedorAdmin, darDeBajaVendedorAdmin } from '../services/vendedoresService';
 import { filtrarActivos, vendedoresParaSelector, MSG_BAJA_SIN_CONEXION } from '../domain/vendedores';
 import { supabase } from '../lib/supabase';
@@ -174,7 +175,7 @@ const ResultadoImport = ({ r, testId }) => {
 
 
 const Configuracion = () => {
-  const { productos, clientes, vendedores, vendedorActual, seleccionarVendedor, recargar, proveedores = [], proveedoresTodos = null, ingresos = [], stockMap, online = true } = useApp();
+  const { productos, clientes, vendedores, vendedorActual, seleccionarVendedor, recargar, proveedores = [], proveedoresTodos = null, ingresos = [], stockMap, online = true, pedidos = [], deudas = [] } = useApp();
   const isAdmin = Number(vendedorActual?.permiso || 2) === 1;
   const [tab, setTab] = useState('productos');
   const [showForm, setShowForm] = useState(false);
@@ -926,6 +927,16 @@ const Configuracion = () => {
             </div>
           )}
         </div>
+      )}
+
+      {/* REQ-IDS (AC-IDS-6): clientes repetidos o pisados entre equipos — solo admin */}
+      {tab === 'clientes' && isAdmin && (
+        <ClientesDuplicados
+          clientes={clientes}
+          pedidos={pedidos}
+          deudas={deudas}
+          onArchivar={(c) => { if (c) { setBorrarClientePin(''); setBorrarClienteItem(c); } }}
+        />
       )}
 
       {/* REQ-PLA (AC-PLA-2/4/5): importacion de clientes — solo pestaña clientes */}

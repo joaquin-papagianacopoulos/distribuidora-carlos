@@ -211,7 +211,13 @@ export const AppProvider = ({ children }) => {
 
         step = 'downloadMaestros';
         console.log('3. downloadMaestros...');
-        await downloadMaestros();
+        const rm = await downloadMaestros();
+        // AC-IDS-4: si la bajada quedo incompleta se avisa (antes faltaban clientes en silencio).
+        if (rm?.incompletos?.length) {
+          const txt = `No se bajaron todos los datos (${rm.incompletos.map(x => `${x.tabla} ${x.bajados} de ${x.total}`).join(', ')}). Volvé a sincronizar.`;
+          avisoProductos = avisoProductos ? `${avisoProductos} ${txt}` : txt;
+          setSyncNote(avisoProductos);
+        }
         lastMaestrosSyncRef.current = Date.now();
         // S-BUL-01: vendedores recien bajados => revalidar la sesion.
         await revalidarSesionActual(vendedorActual);

@@ -90,7 +90,9 @@ import {
   patchRegistros,
   getPedidosWebAcciones,
   putPedidosWebAccionesRaw,
+  renumerarCliente,
 } from '../db';
+import { esIdPisado, faltaAltaUuid, decidirPendienteSinUuid, nuevaAltaUuid, claveNombreCliente, coincidenciaRemota } from '../domain/idsRegistros';
 
 const RECENT_LOCAL_PROTECTION_MS = 10 * 60 * 1000;
 
@@ -851,16 +853,77 @@ export const pullContactosPedidosWeb = async ({ cred = null } = {}) => {
 // REQ-ZON: fila de cliente sin la columna de la migracion 011.
 const sinOrdenZona = ({ orden_zona: _oz, ...resto }) => resto;
 
-export const syncClientes = async () => {
-  const todos = await getClientes();
+// REQ-IDS (AC-IDS-2): ¿Supabase ya tiene clientes.alta_uuid (migracion 031)? Se pregunta una
+// vez por sesion; sin la columna el sync sigue como antes (sin la guarda anti-pisado).
+let altaUuidServidor = null;
+export const _resetAltaUuidServidor = () => { altaUuidServidor = null; };
+const servidorTieneAltaUuid = async () => {
+  if (altaUuidServidor !== null) return altaUuidServidor;
+  let error;
+  try {
+    ({ error } = await supabase.from('clientes').select('id,alta_uuid').limit(1));
+  } catch (e) {
+    return false; // sin red o cliente raro: se sigue sin la guarda y se reintenta en el proximo sync
+  }
+  if (!error) altaUuidServidor = true;
+  else if (faltaAltaUuid(error) || esColumnaInexistente(error)) {
+    altaUuidServidor = false;
+    console.warn('Supabase: falta clientes.alta_uuid. Correr supabase/migrations/031_clientes_alta_uuid.sql (evita que dos equipos se pisen clientes nuevos).');
+  } else return false; // error de red u otro: no se cachea, se reintenta en el proximo sync
+  return altaUuidServidor;
+};
+
+// REQ-IDS (AC-IDS-3): clientes pendientes dados de alta ANTES de este cambio (sin altaUuid).
+// Se mira en el servidor si ese id es el mismo cliente (edicion), no existe (alta) o es OTRO
+// cliente (choque: se re-numera el local para no pisarlo). Devuelve los ids re-numerados.
+const resolverPendientesSinUuid = async (pendientes) => {
+  const sinUuid = pendientes.filter(c => !c.altaUuid && c.id !== null && c.id !== undefined);
+  const renumerados = [];
+  for (let i = 0; i < sinUuid.length; i += 200) {
+    const tanda = sinUuid.slice(i, i + 200);
+    const { data, error } = await supabase.from('clientes')
+      .select('id,nombre,codigo,cuit,telefono,alta_uuid')
+      .in('id', tanda.map(c => c.id));
+    if (error) {
+      if (esColumnaInexistente(error)) return renumerados;
+      throw error;
+    }
+    const porId = new Map((data || []).map(r => [String(r.id), r]));
+    for (const c of tanda) {
+      const remoto = porId.get(String(c.id)) || null;
+      const decision = decidirPendienteSinUuid(c, remoto);
+      if (decision === 'choque') {
+        const r = await renumerarCliente(c.id);
+        if (r) renumerados.push(r);
+      } else {
+        const altaUuid = decision === 'mismo' ? (remoto.alta_uuid || null) : nuevaAltaUuid();
+        if (altaUuid) await patchRegistros('clientes', [c.id], { altaUuid });
+      }
+    }
+  }
+  return renumerados;
+};
+
+export const syncClientes = async ({ reintento = false } = {}) => {
+  let todos = await getClientes();
   // Solo se sube lo que este dispositivo edito de verdad (pendingSync). Subir
   // la tabla entera en cada sync hacia que un dispositivo con datos viejos
   // pisara con null lo que otro acababa de guardar (ej: dia/orden de entrega).
+  const pendientes0 = (todos || []).filter(c => c.pendingSync || c.extrasPendientes);
+  if (pendientes0.length === 0) return { ok: true };
+
+  const conUuid = await servidorTieneAltaUuid();
+  const renumerados = [];
+  if (conUuid) {
+    renumerados.push(...await resolverPendientesSinUuid(pendientes0));
+    todos = await getClientes();
+  }
   const clientes = (todos || []).filter(c => c.pendingSync || c.extrasPendientes);
-  if (clientes.length === 0) return { ok: true };
 
   for (let i = 0; i < clientes.length; i += 500) {
     const batch = clientes.slice(i, i + 500).map(c => ({
+      // AC-IDS-2: el alta_uuid viaja siempre; el servidor rechaza si ese id es de otro cliente.
+      ...(conUuid && c.altaUuid ? { alta_uuid: c.altaUuid } : {}),
       id: c.id,
       nombre: c.nombre,
       direccion: c.direccion ?? '',
@@ -922,11 +985,18 @@ export const syncClientes = async () => {
     // No se frena todo el sync (los pedidos se suben despues de clientes):
     // se sube fila por fila y las que chocan quedan pendientes y marcadas
     // con syncConflicto para que el admin cambie el codigo.
-    if (error && String(error.code) === '23505') {
+    // AC-IDS-2: P0409 (ID_PISADO) = ese id ya es de OTRO cliente en Supabase. Se sube fila por
+    // fila y el que choca se re-numera en este dispositivo (sube en el proximo sync, sin pisar a nadie).
+    if (error && (String(error.code) === '23505' || esIdPisado(error))) {
       const ok = [];
       const conflicto = [];
       for (let k = 0; k < batch.length; k++) {
         const r1 = await subirGrupos([batchCompleto[k]], [batch[k]]);
+        if (r1.error && esIdPisado(r1.error)) {
+          const r = await renumerarCliente(batch[k].id);
+          if (r) renumerados.push(r);
+          continue;
+        }
         if (r1.error) {
           // Revisor (no bloqueante 9): solo un 23505 es "codigo repetido";
           // cualquier otro error (red, permisos) se propaga como antes.
@@ -963,6 +1033,12 @@ export const syncClientes = async () => {
     await patchRegistros('clientes', idsBasicos, { syncConflicto: null });
   }
 
+  if (renumerados.length) {
+    console.warn(`syncClientes: ${renumerados.length} cliente(s) tenian un id que ya era de otro cliente; se re-numeraron.`);
+    // Se suben ya con el id nuevo (una sola vez), asi sus pedidos no quedan colgados.
+    if (!reintento) await syncClientes({ reintento: true });
+    return { ok: true, renumerados };
+  }
   return { ok: true };
 };
 export const pullPedidos = async () => {
@@ -1364,21 +1440,74 @@ export const uploadSeedToSupabase = async () => {
   return { ok: true };
 };
 
+// Fila de Supabase -> cliente local (tambien lo usa buscarClienteEnNube, AC-IDS-5).
+export const clienteLocalDesdeRemoto = (r, local = null) => ({
+  ...(local ?? {}),
+  id: r.id,
+  nombre: r.nombre,
+  direccion: r.direccion,
+  telefono: r.telefono,
+  alias: r.alias,
+  // AC-IDS-2: el alta_uuid del servidor queda en el dispositivo para las proximas ediciones.
+  altaUuid: r.alta_uuid ?? local?.altaUuid ?? null,
+  ...clienteExtraFromRemote(local?.extrasPendientes ? {} : r, local),
+  pendingSync: false,
+  // Tolerante: si la columna todavia no existe en Supabase, conserva el valor local.
+  boletaContraBoleta: r.boleta_contra_boleta !== undefined ? !!r.boleta_contra_boleta : !!local?.boletaContraBoleta,
+  diaEntrega: r.dia_entrega !== undefined ? (r.dia_entrega ?? null) : (local?.diaEntrega ?? null),
+  ordenEntrega: r.orden_entrega !== undefined ? (r.orden_entrega ?? null) : (local?.ordenEntrega ?? null),
+  // REQ-ZON: tolerante a que la columna todavia no exista (migracion 011).
+  ordenZona: r.orden_zona !== undefined ? (r.orden_zona ?? null) : (local?.ordenZona ?? null),
+});
+
+// AC-IDS-5: antes de dar de alta un cliente que no esta en este dispositivo, se lo busca en
+// Supabase (el telefono pudo no haberlo bajado). Si aparece con el mismo nombre, se guarda
+// local y se usa ese. Nunca frena la carga: sin red, con error o lento (4 s) devuelve null.
+export const buscarClienteEnNube = async (nombre, { timeoutMs = 4000 } = {}) => {
+  if (!claveNombreCliente(nombre)) return null;
+  // La palabra mas larga acota la busqueda; la coincidencia exacta la decide el dominio.
+  // Vocales, n/ñ, letras con tilde y signos pasan a "_" (comodin de 1 caracter): asi "almacen"
+  // encuentra "Almacén" y "José" encuentra "Jose" (ilike no ignora tildes).
+  const palabras = String(nombre).trim().split(/\s+/)
+    .map(w => w.replace(/[^bcdfghjklmpqrstvwxyzBCDFGHJKLMPQRSTVWXYZ0-9]/g, '_'))
+    .filter(w => /[a-zA-Z0-9]/.test(w));
+  const clave = [...palabras].sort((a, b) => b.replace(/_/g, '').length - a.replace(/_/g, '').length)[0];
+  if (!clave || clave.replace(/_/g, '').length < 2) return null;
+  try {
+    const consulta = supabase.from('clientes').select('*').ilike('nombre', `%${clave}%`).order('id', { ascending: true }).limit(200);
+    const r = await Promise.race([consulta, new Promise(res => setTimeout(() => res({ timeout: true }), timeoutMs))]);
+    if (!r || r.timeout || r.error) return null;
+    const fila = coincidenciaRemota(nombre, r.data);
+    if (!fila) return null;
+    const cliente = clienteLocalDesdeRemoto(fila, null);
+    await putClientesBatch([cliente]);
+    return cliente;
+  } catch {
+    return null;
+  }
+};
+
 export const downloadMaestros = async () => {
   const PAGE = 1000;
   // S-012-01: productos se lee con lista explicita de columnas publicas (los costos no; con la
   // 013 la anon key no puede leerlos). Si falta una columna nueva (migracion sin aplicar) se
   // descarta esa columna y se reintenta, como antes hacia select('*').
+  // REQ-IDS (AC-IDS-4): paginar SIN orden deja que Postgres repita o saltee filas entre
+  // paginas (con mas de 1000 clientes/productos faltaban algunos). Se ordena por id y se
+  // compara lo bajado con el total del servidor.
+  const totales = {};
   const fetchAll = async (table, columnasIniciales = '*') => {
     let columnas = columnasIniciales;
     let out = [];
     let from = 0;
     while (true) {
       const sel = Array.isArray(columnas) ? columnas.join(',') : columnas;
-      const { data, error } = await supabase
+      const { data, error, count } = await supabase
         .from(table)
-        .select(sel)
+        .select(sel, from === 0 ? { count: 'exact' } : undefined)
+        .order('id', { ascending: true })
         .range(from, from + PAGE - 1);
+      if (!error && from === 0 && Number.isInteger(count)) totales[table] = count;
       if (error) {
         const menos = Array.isArray(columnas) && esColumnaInexistente(error) ? columnasSinFaltante(columnas, error) : null;
         if (menos) { columnas = menos; continue; }
@@ -1473,25 +1602,7 @@ export const downloadMaestros = async () => {
     // Si este dispositivo tiene una edicion local todavia sin subir, no se
     // pisa con lo que baja de Supabase: esa edicion tiene que llegar primero.
     .filter(r => !clientesById.get(r.id)?.pendingSync)
-    .map(r => {
-      const local = clientesById.get(r.id);
-      return {
-        ...(local ?? {}),
-        id: r.id,
-        nombre: r.nombre,
-        direccion: r.direccion,
-        telefono: r.telefono,
-        alias: r.alias,
-        ...clienteExtraFromRemote(local?.extrasPendientes ? {} : r, local),
-        pendingSync: false,
-        // Tolerante: si la columna todavia no existe en Supabase, conserva el valor local.
-        boletaContraBoleta: r.boleta_contra_boleta !== undefined ? !!r.boleta_contra_boleta : !!local?.boletaContraBoleta,
-        diaEntrega: r.dia_entrega !== undefined ? (r.dia_entrega ?? null) : (local?.diaEntrega ?? null),
-        ordenEntrega: r.orden_entrega !== undefined ? (r.orden_entrega ?? null) : (local?.ordenEntrega ?? null),
-        // REQ-ZON: tolerante a que la columna todavia no exista (migracion 011).
-        ordenZona: r.orden_zona !== undefined ? (r.orden_zona ?? null) : (local?.ordenZona ?? null),
-      };
-    });
+    .map(r => clienteLocalDesdeRemoto(r, clientesById.get(r.id)));
   for (let i = 0; i < clientesUpserts.length; i += 500) {
     await putClientesBatch(clientesUpserts.slice(i, i + 500));
   }
@@ -1510,6 +1621,14 @@ export const downloadMaestros = async () => {
   // REQ-HPR: historial de cambios de precio (tolerante: sin la 010 no rompe el pull).
   await bajarCambiosPrecio();
 
+  // AC-IDS-4: si se bajaron menos filas que las que dice el servidor, se avisa (no se calla).
+  const incompletos = [['productos', productosRemoto], ['clientes', clientesRemoto]]
+    .filter(([t, filas]) => Number.isInteger(totales[t]) && (filas || []).length < totales[t])
+    .map(([t, filas]) => ({ tabla: t, bajados: (filas || []).length, total: totales[t] }));
+  if (incompletos.length) {
+    console.warn(`downloadMaestros: descarga incompleta: ${incompletos.map(x => `${x.tabla} ${x.bajados}/${x.total}`).join(', ')}`);
+    return { ok: true, incompletos };
+  }
   return { ok: true };
 };
 
