@@ -78,7 +78,7 @@ describe('AC-CPR-4 pedido al proveedor', () => {
     expect(r.ok).toBe(true);
     expect(r.pedido.estado).toBe('recibido');
     expect(r.pedido.pendingSync).toBe(true);
-    expect(r.formIngreso).toEqual({ proveedorId: 'p1', pedidoProveedorId: 'ped-1', items: [{ productoId: '1', ingreso: 4 }, { productoId: '2', ingreso: 12 }] });
+    expect(r.formIngreso).toEqual({ proveedorId: 'p1', pedidoProveedorId: 'ped-1', items: [{ productoId: '1', ingreso: 4 }, { productoId: '2', ingreso: 12, cantidad: 2, unidad: 'bulto', bultoX: 6 }] });
     // terminal: no se edita ni vuelve atrás
     expect(agregarItems(r.pedido, [{ productoId: 9, cantidad: 1 }])).toBe(r.pedido);
     expect(marcarEnviado(r.pedido)).toBe(r.pedido);

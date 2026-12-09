@@ -95,7 +95,7 @@ describe('AC-CPR-4 / AC-STB-3 pedidos al proveedor', () => {
     await svc.agregarAlBorradorProveedor('p1', [{ productoId: 1, cantidad: 2, unidad: 'bulto', bultoX: 6 }], { now, genId: () => 'ped-1' });
     const r = await svc.recibirPedidoProveedor('ped-1', { now });
     expect(r.ok).toBe(true);
-    expect(r.formIngreso).toEqual({ proveedorId: 'p1', pedidoProveedorId: 'ped-1', items: [{ productoId: '1', ingreso: 12 }] });
+    expect(r.formIngreso).toEqual({ proveedorId: 'p1', pedidoProveedorId: 'ped-1', items: [{ productoId: '1', ingreso: 12, cantidad: 2, unidad: 'bulto', bultoX: 6 }] });
     expect(mockStore.pedidos[0]).toMatchObject({ estado: 'recibido', pendingSync: true });
     const r2 = await svc.recibirPedidoProveedor('ped-1', { now });
     expect(r2.ok).toBe(true);

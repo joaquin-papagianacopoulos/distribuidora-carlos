@@ -6,6 +6,7 @@
 import { validarEscalasBulto, normalizarEscalasBulto, precioAplicado, MAX_ESCALAS_BULTO, valorEscalaTexto } from './precios';
 import { normalizarBultoX } from './bultos';
 import { normalizarBultoNombre } from './unidadVenta';
+import { compararRubros, mapaOrdenRubros } from './rubrosAlias';
 
 export const POR_PAGINA_DEFAULT = 16; // 4 columnas x 4 filas, como el catálogo actual
 export const COLUMNAS_DEFAULT = 4;
@@ -39,22 +40,28 @@ export const indexarMarcas = (marcas = []) => {
 };
 
 // Orden del catálogo: primero los que tienen puesto manual (por puesto), después el resto por rubro y nombre.
-const comparar = (a, b) => {
-  const oa = a.orden ?? null; const ob = b.orden ?? null;
-  if (oa !== null && ob !== null && oa !== ob) return oa - ob;
-  if (oa !== null && ob === null) return -1;
-  if (oa === null && ob !== null) return 1;
-  return String(a.categoria ?? '').localeCompare(String(b.categoria ?? ''), 'es')
-    || String(a.nombre ?? '').localeCompare(String(b.nombre ?? ''), 'es');
+// REQ-RUB (AC-RUB-5): con `ordenRubros` (Map<clave, puesto>) los rubros siguen ese orden en vez del
+// alfabético, así ya no hace falta numerar el nombre ("01 Golosinas") para ordenar el PDF.
+const compararCon = (ordenRubros) => {
+  const cmpRubro = ordenRubros && ordenRubros.size ? compararRubros(ordenRubros) : null;
+  return (a, b) => {
+    const oa = a.orden ?? null; const ob = b.orden ?? null;
+    if (oa !== null && ob !== null && oa !== ob) return oa - ob;
+    if (oa !== null && ob === null) return -1;
+    if (oa === null && ob !== null) return 1;
+    return (cmpRubro ? cmpRubro(a.categoria ?? '', b.categoria ?? '') : String(a.categoria ?? '').localeCompare(String(b.categoria ?? ''), 'es'))
+      || String(a.nombre ?? '').localeCompare(String(b.nombre ?? ''), 'es');
+  };
 };
+const comparar = compararCon(null);
 
 // Productos (incluidos los ocultos) en el orden en que saldrían en el PDF. Para la pantalla de armado.
-export const ordenarProductosCatalogo = (productos = [], marcas = []) => {
+export const ordenarProductosCatalogo = (productos = [], marcas = [], { ordenRubros = null } = {}) => {
   const mapa = marcas instanceof Map ? marcas : indexarMarcas(marcas);
   return (Array.isArray(productos) ? productos : [])
     .filter((p) => p && p.id !== undefined && p.id !== null)
     .map((p) => ({ p, orden: mapa.get(String(p.id))?.orden ?? null, categoria: p.categoria, nombre: p.nombre }))
-    .sort(comparar)
+    .sort(ordenRubros ? compararCon(mapaOrdenRubros(ordenRubros)) : comparar)
     .map((x) => x.p);
 };
 
@@ -175,7 +182,7 @@ export const partirEnRenglones = (texto, medir, maxAncho, maxRenglones = 3) => {
  * `sinStock` = marca manual, o (si autoSinStock) stock real <= 0.
  * soloConFoto: deja afuera los que todavía no tienen foto.
  */
-export const armarCatalogo = (productos = [], marcas = [], { stockDe = null, autoSinStock = false, soloConFoto = false } = {}) => {
+export const armarCatalogo = (productos = [], marcas = [], { stockDe = null, autoSinStock = false, soloConFoto = false, ordenRubros = null } = {}) => {
   const mapa = marcas instanceof Map ? marcas : indexarMarcas(marcas);
   const items = [];
   (Array.isArray(productos) ? productos : []).forEach((p) => {
@@ -196,7 +203,7 @@ export const armarCatalogo = (productos = [], marcas = [], { stockDe = null, aut
       ofertas: textosOfertasProducto(p), // AC-CAT-6
     });
   });
-  return items.sort(comparar); // AC-CAT-5: puesto manual primero, después rubro y nombre
+  return items.sort(ordenRubros ? compararCon(mapaOrdenRubros(ordenRubros)) : comparar); // AC-CAT-5 / AC-RUB-5
 };
 
 export const paginar = (items = [], porPagina = POR_PAGINA_DEFAULT) => {

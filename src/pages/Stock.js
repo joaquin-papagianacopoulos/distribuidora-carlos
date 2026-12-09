@@ -93,7 +93,7 @@ const Stock = ({ precarga = null, onPrecargaUsada }) => {
       {seccion === 'ingreso' && (
         proveedores.length === 0
           ? <div className="card" style={{ fontSize: 14 }}>Primero cargá al menos un proveedor en Config → Proveedores.</div>
-          : <IngresoMercaderia key={precarga?.pedidoProveedorId || 'nuevo'} productos={productos} proveedores={proveedores} stockMap={stockMap} usuario={vendedorActual?.nombre || ''} onListo={recargar} precarga={precarga} onConfirmado={alConfirmar} />
+          : <IngresoMercaderia key={precarga?.pedidoProveedorId || 'nuevo'} productos={productos} ingresos={ingresos} proveedores={proveedores} stockMap={stockMap} usuario={vendedorActual?.nombre || ''} onListo={recargar} precarga={precarga} onConfirmado={alConfirmar} />
       )}
       {seccion === 'historial' && <HistorialIngresos ingresos={ingresos} costos={ingresosCostos} productos={productos} proveedores={proveedoresTodos || proveedores} />}
     </div>

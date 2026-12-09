@@ -13,6 +13,7 @@ import {
 import {
   nuevoPedidoProveedor, agregarItems, fijarItem, quitarItem, unidadesItem, textoCompartirPedido,
 } from '../domain/pedidosProveedor';
+import { textoConversion } from '../domain/ingresoUnidades';
 import { buscarProductos, stockBajoDeProveedor } from '../domain/stockBajo';
 import { normalizarBultoX } from '../domain/bultos';
 import {
@@ -343,7 +344,8 @@ const Pedidos = ({ proveedor, pedidos, productos, stockMap, usuario, recargar, o
           <div key={it.productoId} className="list-item" data-testid="renglon-pedido-proveedor">
             <div style={{ flex: 1 }}>
               <div className="list-item-name">{prod?.nombre || `Producto ${it.productoId}`}</div>
-              <div className="list-item-sub">{prod?.codigo || '—'} · {unidadesItem(it)} u.</div>
+              {/* AC-IUN-5: en bultos se ve la cuenta completa (lo que despues entra al stock). */}
+              <div className="list-item-sub">{prod?.codigo || '—'} · {it.unidad === 'bulto' && bx ? textoConversion(it, bx) : `${unidadesItem(it)} u.`}</div>
             </div>
             {editable ? (
               <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>

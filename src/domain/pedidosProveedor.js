@@ -103,7 +103,11 @@ export const marcarRecibido = (pedido, { now = new Date() } = {}) => {
   const formIngreso = {
     proveedorId: k(pedido.proveedorId),
     pedidoProveedorId: pedido.id,
-    items: items.map(x => ({ productoId: x.productoId, ingreso: unidadesItem(x) })),
+    // AC-IUN-2: si el renglon estaba en bultos, el ingreso lo muestra en bultos y hace la cuenta a la vista
+    // (antes llegaba solo "100" y parecia que se habian cargado 10 unidades de mas).
+    items: items.map(x => (x.unidad === 'bulto' && normalizarBultoX(x.bultoX)
+      ? { productoId: x.productoId, ingreso: unidadesItem(x), cantidad: x.cantidad, unidad: 'bulto', bultoX: normalizarBultoX(x.bultoX) }
+      : { productoId: x.productoId, ingreso: unidadesItem(x) })),
   };
   if (pedido.estado === 'recibido') return { ok: true, error: '', pedido, formIngreso };
   if (!ESTADOS_PEDIDO_PROVEEDOR.includes(pedido.estado)) return { ok: false, error: 'Estado inválido', pedido, formIngreso: null };

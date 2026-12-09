@@ -35,6 +35,9 @@ import { COLUMNAS_PLANTILLA } from '../domain/plantillas';
 import { syncProductos, buscarImagenesFaltantes, downloadMaestros } from '../sync/syncService';
 import { borrarClienteAdmin } from '../services/clientesAdminService';
 import ClientesDuplicados from '../components/ClientesDuplicados';
+import RubrosAdmin from '../components/RubrosAdmin';
+import { ordenDesdeImportacion, estadoCatalogo, MODOS_ORDEN_PLANILLA, ETIQUETA_ORDEN_PLANILLA, fechaHoraCorta } from '../domain/planillaOrden';
+import { subirOrdenPlanilla, guardarOrdenPlanillaLocal, bajarOrdenPlanilla, leerOrdenPlanillaLocal } from '../services/planillaOrdenService';
 import { guardarVendedorAdmin, darDeBajaVendedorAdmin } from '../services/vendedoresService';
 import { filtrarActivos, vendedoresParaSelector, MSG_BAJA_SIN_CONEXION } from '../domain/vendedores';
 import { supabase } from '../lib/supabase';
@@ -65,6 +68,8 @@ const importarProductos = async (rows, { proveedores, usuario, origen }) => {
   // plantilla nueva marca extrasDirty como el formulario (AC-PROD-5 / AC-PLA-3).
   const extras = plan.modo === 'plantilla' ? { extrasDirty: true } : {};
   const entradas = [];
+  // AC-PLX-1: fila del Excel -> producto, para recordar el orden de la planilla.
+  const filasOrden = [];
   // AC-VTA-1: marcas existentes + las que va creando este archivo (dedupe AC-COMR-4).
   const marcas = listarMarcas(existentesProd);
   const marcaDe = (p, previa) => {
@@ -78,8 +83,10 @@ const importarProductos = async (rows, { proveedores, usuario, origen }) => {
       if (e.accion === 'crear') {
         const p = e.valor.producto;
         id = await addProductoLocal({ ...p, marca: marcaDe(p, ''), ...extras }, { usuario });
+        filasOrden.push({ fila: e.fila, id });
       } else if (e.accion === 'actualizar') {
         const p = e.valor.producto;
+        filasOrden.push({ fila: e.fila, id: e.existente.id });
         // S-012-01: un costo que este dispositivo no conoce no se pisa con el 0 por defecto.
         await updateProducto({ ...e.existente, ...conservarCostosDesconocidos(e.existente, p), marca: marcaDe(p, e.existente.marca), ...extras }, { usuario });
       }
@@ -104,7 +111,7 @@ const importarProductos = async (rows, { proveedores, usuario, origen }) => {
   const resumen = resumirEntradas(entradas, { excluidas: plan.excluidas });
   // AC-PVC-2: avisos por fila (p. ej. precio igual al costo), no bloquean.
   const avisos = entradas.filter(e => e.avisos && e.avisos.length && e.accion !== 'rechazar').map(e => ({ fila: e.fila, texto: e.avisos.join('; ') }));
-  return { tipo: 'success', msg: textoResumen(resumen), resumen, avisos };
+  return { tipo: 'success', msg: textoResumen(resumen), resumen, avisos, orden: ordenDesdeImportacion(filasOrden) };
 };
 
 // AC-PLA-4: mismas altas/ediciones que ClienteForm (extrasDirty => AC-CLI-5).
@@ -175,7 +182,7 @@ const ResultadoImport = ({ r, testId }) => {
 
 
 const Configuracion = () => {
-  const { productos, clientes, vendedores, vendedorActual, seleccionarVendedor, recargar, proveedores = [], proveedoresTodos = null, ingresos = [], stockMap, online = true, pedidos = [], deudas = [] } = useApp();
+  const { productos, clientes, vendedores, vendedorActual, seleccionarVendedor, recargar, proveedores = [], proveedoresTodos = null, ingresos = [], stockMap, online = true, pedidos = [], deudas = [], versionCatalogo = null } = useApp();
   const isAdmin = Number(vendedorActual?.permiso || 2) === 1;
   const [tab, setTab] = useState('productos');
   const [showForm, setShowForm] = useState(false);
@@ -192,6 +199,10 @@ const Configuracion = () => {
   const [bajaPin, setBajaPin] = useState('');
   // S-VTA-01: PIN para subir productos / borrar un producto (migracion 007). Nunca se guarda.
   const [prodPin, setProdPin] = useState('');
+  // AC-PLX-4: PIN opcional para subir a la nube apenas termina la importacion (no se guarda).
+  const [importPin, setImportPin] = useState('');
+  // AC-PLX-2: orden de la planilla que se baja.
+  const [ordenExport, setOrdenExport] = useState('planilla');
   const [prodPendientes, setProdPendientes] = useState(0);
   const [prodMsg, setProdMsg] = useState('');
   const [verCambiosPrecio, setVerCambiosPrecio] = useState(false);
@@ -586,19 +597,41 @@ const Configuracion = () => {
     setResultadoCSV(r);
     if (r.tipo === 'success') {
       await recargar();
-      // Sincronizar productos actualizados a Supabase
-      if (navigator.onLine) {
+      // AC-PLX-1: el orden de las filas queda guardado (en el servidor si hay PIN).
+      if (r.orden?.length) guardarOrdenPlanillaLocal(r.orden);
+      const pin = importPin;
+      setImportPin('');
+      // AC-PLX-4: con PIN se sube a la nube en el mismo paso y se informa cuántos quedaron arriba.
+      if (navigator.onLine && pin) {
+        const rs = await subirProductosConPin(pin);
+        const ro = r.orden?.length ? await subirOrdenPlanilla(pin, r.orden) : { ok: true };
+        const pend = rs?.pendientes ?? 0;
+        const textoSubida = !rs.ok
+          ? `No se subió a la nube: ${rs.mensaje || 'error'}. Los teléfonos NO ven estos cambios hasta subirlos.`
+          : pend > 0
+            ? `Se subieron ${rs.subidos || 0}; quedan ${pend} sin subir (los teléfonos no los ven).`
+            : `Subido a la nube ✓ (${rs.subidos || 0} productos). Los teléfonos los ven en su próximo sync.`;
+        setResultadoCSV({
+          ...r,
+          tipo: rs.ok && pend === 0 ? 'success' : 'error',
+          msg: `${r.msg} ${textoSubida}${ro.ok ? '' : ` ${ro.mensaje}`}`,
+        });
+        await refrescarPendientesProd();
+      } else if (navigator.onLine) {
         try {
           const rs = await syncProductos();
           setResultadoCSV({
             ...r,
+            tipo: rs?.requierePinAdmin ? 'error' : r.tipo,
             msg: rs?.requierePinAdmin
-              ? `${r.msg} Quedaron ${rs.pendientes} producto(s) sin subir: usá "Subir productos" con tu PIN.`
+              ? `${r.msg} OJO: quedaron ${rs.pendientes} producto(s) SOLO en este equipo. Los teléfonos no los ven hasta que los subas con tu PIN ("Subir productos").`
               : `${r.msg} Sincronizado ✓`,
           });
         } catch (err) {
           setResultadoCSV({ ...r, msg: `${r.msg} (Sin internet, se sincronizará luego)` });
         }
+      } else {
+        setResultadoCSV({ ...r, msg: `${r.msg} Sin internet: los cambios quedan en este equipo hasta subirlos con tu PIN.` });
       }
     }
     setCargandoCSV(false);
@@ -650,8 +683,12 @@ const Configuracion = () => {
         try { await downloadMaestros(); } catch { aviso = ' (no se pudieron bajar los últimos cambios: se usan los datos de este equipo)'; }
       } else aviso = ' (sin conexión: se usan los datos de este equipo)';
       const actuales = (await getProductos()) || productos;
-      const r = await descargarExportProductos(actuales, { proveedores, vendedores });
-      setExportProductosMsg(`${r.nombreArchivo}: ${r.cantidad} productos${aviso}.`);
+      // AC-PLX-2: orden del último Excel (del servidor si hay conexión) y AC-PLX-3: stock de hoy.
+      const orden = ordenExport === 'planilla' ? (online ? (await bajarOrdenPlanilla()).orden : leerOrdenPlanillaLocal()) : null;
+      const r = await descargarExportProductos(actuales, { proveedores, vendedores, modo: ordenExport, orden, stockMap: stockMap || new Map() });
+      const sinOrden = ordenExport === 'planilla' && !Object.keys(orden || {}).length
+        ? ' Todavía no hay un Excel importado con orden: salió por proveedor y rubro.' : '';
+      setExportProductosMsg(`${r.nombreArchivo}: ${r.cantidad} productos (${ETIQUETA_ORDEN_PLANILLA[ordenExport].toLowerCase()}, stock al ${fechaHoraCorta(new Date())})${aviso}.${sinOrden}`);
       await recargar();
     } catch (err) {
       setExportProductosMsg('No se pudo generar el Excel: ' + (err?.message || String(err)));
@@ -838,6 +875,22 @@ const Configuracion = () => {
           )
       )}
 
+      {/* REQ-RUB (AC-RUB-2/3/5): unificar nombres de rubro y ordenarlos — solo admin */}
+      {tab === 'productos' && !editandoProducto && isAdmin && (
+        <RubrosAdmin productos={productos} pedidos={pedidos} onCambio={recargar} />
+      )}
+
+      {/* AC-PLX-5: si este equipo tiene los productos del servidor al dia. */}
+      {tab === 'productos' && !editandoProducto && (() => {
+        const v = estadoCatalogo(versionCatalogo?.servidor, versionCatalogo?.local);
+        if (!v.texto) return null;
+        return (
+          <div className="card" style={{ marginBottom: 16, fontSize: 13, color: v.estado === 'desactualizado' ? 'var(--danger)' : 'var(--text2)' }} data-testid="version-catalogo">
+            {v.texto}
+          </div>
+        );
+      })()}
+
       {/* Importacion de productos (CSV/XLSX + plantilla) — solo pestaña productos */}
       {tab === 'productos' && !editandoProducto && (
         <div className="card" style={{ marginBottom: 16 }} data-testid="import-productos">
@@ -870,6 +923,16 @@ const Configuracion = () => {
             >
               {descargando === 'productos' ? 'Generando...' : 'Descargar plantilla Excel'}
             </button>
+            <select
+              className="input"
+              style={{ width: 'auto', maxWidth: 190 }}
+              value={ordenExport}
+              onChange={e => setOrdenExport(e.target.value)}
+              aria-label="Orden de la planilla"
+              data-testid="exportar-productos-orden"
+            >
+              {MODOS_ORDEN_PLANILLA.map(m => <option key={m} value={m}>{ETIQUETA_ORDEN_PLANILLA[m]}</option>)}
+            </select>
             <button
               className="btn btn-ghost btn-sm"
               style={{ width: 'auto' }}
@@ -877,8 +940,22 @@ const Configuracion = () => {
               disabled={descargando === 'export-productos'}
               data-testid="exportar-productos-actuales"
             >
-              {descargando === 'export-productos' ? 'Generando...' : 'Descargar productos actuales (Excel)'}
+              {descargando === 'export-productos' ? 'Generando...' : 'Bajar planilla actualizada (precios y stock de hoy)'}
             </button>
+          </div>
+          {/* AC-PLX-4: con el PIN, al terminar de importar se sube a la nube en el mismo paso. */}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
+            <input
+              className="input"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="Tu PIN (para subir a la nube)"
+              style={{ maxWidth: 220 }}
+              value={importPin}
+              onChange={e => setImportPin(e.target.value)}
+              data-testid="import-pin"
+            />
             <button
               className={`btn ${cargandoCSV ? 'btn-ghost' : 'btn-primary'} btn-sm`}
               style={{ width: 'auto' }}
@@ -887,6 +964,9 @@ const Configuracion = () => {
             >
               {cargandoCSV ? '⏳ Importando...' : '📂 Seleccionar archivo CSV/XLSX'}
             </button>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text3)', marginTop: 6 }}>
+            Con tu PIN, al terminar de importar los cambios se suben a la nube y los teléfonos los ven en su próximo sync. Sin PIN quedan solo en este equipo.
           </div>
           {exportProductosMsg && <div style={{ fontSize: 12, color: 'var(--text3)', marginTop: 6 }} role="status" data-testid="exportar-productos-msg">{exportProductosMsg}</div>}
           <ResultadoImport r={resultadoCSV} testId="resultado-productos" />
@@ -905,7 +985,7 @@ const Configuracion = () => {
                 Guardar este Excel en la app
               </button>
               <button className="btn btn-ghost btn-sm" style={{ width: 'auto' }} disabled={planillaOcupada} onClick={bajarUltimoExcel} data-testid="excel-bajar-ultimo">
-                Descargar el último Excel subido
+                Bajar el archivo original que subiste
               </button>
             </div>
             {planillaMsg && <div style={{ fontSize: 12, marginTop: 6 }} role="status" data-testid="excel-guardado-msg">{planillaMsg}</div>}

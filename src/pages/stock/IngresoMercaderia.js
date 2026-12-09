@@ -9,10 +9,14 @@ import { registrarIngreso } from '../../services/stockService';
 import { stockDe } from '../../domain/stock';
 import { subtotalesIngreso, referenciaIngreso } from '../../domain/compras';
 import { formatearCentavos } from '../../domain/cuentaProveedores';
-import { toInt, toNum } from '../../domain/validacion';
+import { toNum } from '../../domain/validacion';
 import { normalize } from '../../utils/fuzzy';
 import { generarComprobanteIngresoFile } from '../../utils/pdfGen';
 import { descargarArchivo } from '../../utils/descargarArchivo';
+import { normalizarBultoX } from '../../domain/bultos';
+import {
+  renglonDesdePrecarga, unidadesRenglonIngreso, textoConversion, avisosIngreso, resumenUnidadesIngreso, itemsParaRegistrar,
+} from '../../domain/ingresoUnidades';
 
 const TextoSubtotales = ({ s, testid }) => (
   <div data-testid={testid} style={{ fontSize: 13, display: 'grid', gap: 2 }}>
@@ -26,11 +30,12 @@ const TextoSubtotales = ({ s, testid }) => (
   </div>
 );
 
-const IngresoMercaderia = ({ productos, proveedores, stockMap, usuario, onListo, precarga = null, onConfirmado }) => {
+// REQ-IUN (fase 4): cada renglon tiene cantidad + unidad (u. o bulto) y muestra la cuenta en unidades.
+const IngresoMercaderia = ({ productos, proveedores, stockMap, usuario, onListo, precarga = null, onConfirmado, ingresos = [] }) => {
   const [proveedorId, setProveedorId] = useState(() => (precarga?.proveedorId ? String(precarga.proveedorId) : ''));
   const [busqueda, setBusqueda] = useState('');
-  // [{ productoId, ingreso }] — viene precargado al recibir un pedido al proveedor (AC-CPR-4).
-  const [renglones, setRenglones] = useState(() => (precarga?.items || []).map(i => ({ productoId: String(i.productoId), ingreso: String(i.ingreso) })));
+  // [{ productoId, cantidad, unidad: 'u'|'bulto' }] — viene precargado al recibir un pedido al proveedor (AC-CPR-4 / AC-IUN-2).
+  const [renglones, setRenglones] = useState(() => (precarga?.items || []).map(renglonDesdePrecarga));
   const [tipoCabecera, setTipoCabecera] = useState('');
   const [actualizarCosto, setActualizarCosto] = useState(true);
   const [costos, setCostos] = useState({}); // { [productoId]: { costo, tipo } }
@@ -51,10 +56,11 @@ const IngresoMercaderia = ({ productos, proveedores, stockMap, usuario, onListo,
   const agregar = (p) => {
     setOk(null);
     setComprobante(null);
-    setRenglones(prev => (prev.some(r => r.productoId === String(p.id)) ? prev : [...prev, { productoId: String(p.id), ingreso: '' }]));
+    setRenglones(prev => (prev.some(r => r.productoId === String(p.id)) ? prev : [...prev, { productoId: String(p.id), cantidad: '', unidad: 'u' }]));
     setBusqueda('');
   };
-  const setIngreso = (pid, v) => setRenglones(prev => prev.map(r => (r.productoId === pid ? { ...r, ingreso: v } : r)));
+  const setIngreso = (pid, v) => setRenglones(prev => prev.map(r => (r.productoId === pid ? { ...r, cantidad: v } : r)));
+  const setUnidad = (pid, v) => setRenglones(prev => prev.map(r => (r.productoId === pid ? { ...r, unidad: v === 'bulto' ? 'bulto' : 'u' } : r)));
   const setCosto = (pid, campo, v) => setCostos(prev => ({ ...prev, [pid]: { ...(prev[pid] || {}), [campo]: v } }));
   const quitar = (pid) => {
     setRenglones(prev => prev.filter(r => r.productoId !== pid));
@@ -68,7 +74,7 @@ const IngresoMercaderia = ({ productos, proveedores, stockMap, usuario, onListo,
   const previo = useMemo(() => {
     if (!hayCostos || !renglones.length) return null;
     return subtotalesIngreso(
-      { items: renglones.map(r => ({ productoId: r.productoId, ingreso: toInt(r.ingreso) || 0 })) },
+      { items: renglones.map(r => ({ productoId: r.productoId, ingreso: unidadesRenglonIngreso(r, prodById.get(r.productoId)?.bultoX) || 0 })) },
       {
         tipoCabecera: tipoCabecera || null,
         renglones: renglones.map(r => ({
@@ -78,17 +84,24 @@ const IngresoMercaderia = ({ productos, proveedores, stockMap, usuario, onListo,
         })),
       },
     );
-  }, [hayCostos, renglones, costos, tipoCabecera]);
+  }, [hayCostos, renglones, costos, tipoCabecera, prodById]);
+
+  // AC-IUN-3 / AC-IUN-4: total en unidades y aviso si un renglon es 10 veces lo habitual.
+  const resumen = useMemo(() => resumenUnidadesIngreso(renglones, prodById), [renglones, prodById]);
+  const avisos = useMemo(() => avisosIngreso(renglones, { productosById: prodById, ingresos }), [renglones, prodById, ingresos]);
 
   const confirmar = async () => {
     // AC-INA2-1: el tipo de factura es obligatorio y es lo unico que se carga de la factura.
     const referencia = referenciaIngreso(tipoCabecera);
     if (!referencia) { setErrores({ facturaProveedor: 'Elegí si la factura es A, B o en negro' }); return; }
+    // AC-IUN-3: con un valor raro se pide confirmar antes de mover el stock.
+    const nl = String.fromCharCode(10);
+    if (avisos.length && !window.confirm(`Revisá antes de confirmar:${nl}${nl}${avisos.map(a => a.texto).join(nl)}${nl}${nl}¿Confirmar el ingreso igual?`)) return;
     setGuardando(true);
     setOk(null);
     setComprobante(null);
     try {
-      const form = { facturaProveedor: referencia, proveedorId, items: renglones };
+      const form = { facturaProveedor: referencia, proveedorId, items: itemsParaRegistrar(renglones, prodById) };
       if (hayCostos) {
         form.costos = {
           tipoCabecera, facturaA: '', facturaB: '', actualizarCosto,
@@ -172,14 +185,28 @@ const IngresoMercaderia = ({ productos, proveedores, stockMap, usuario, onListo,
               {renglones.map((r) => {
                 const p = prodById.get(r.productoId);
                 const actual = stockDe(stockMap, r.productoId);
-                const n = parseInt(r.ingreso, 10);
-                const total = Number.isFinite(n) ? actual + n : actual;
+                const n = unidadesRenglonIngreso(r, p?.bultoX);
+                const total = n !== null ? actual + n : actual;
+                const bx = normalizarBultoX(p?.bultoX);
                 return (
                   <tr key={r.productoId} data-testid="renglon-ingreso">
                     <td>{p?.codigo || '—'}</td>
                     <td>{p?.nombre || '¿?'}{errores[`item:${r.productoId}`] && <div role="alert" style={{ color: 'var(--danger)', fontSize: 11 }}>{errores[`item:${r.productoId}`]}</div>}</td>
                     <td>{actual}</td>
-                    <td><input className="qty-input" aria-label={`Ingreso ${p?.nombre || ''}`} inputMode="numeric" value={r.ingreso} onChange={e => setIngreso(r.productoId, e.target.value)} style={{ width: 70 }} /></td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                        <input className="qty-input" aria-label={`Ingreso ${p?.nombre || ''}`} inputMode="numeric" value={r.cantidad} onChange={e => setIngreso(r.productoId, e.target.value)} style={{ width: 70 }} />
+                        {bx && (
+                          <select className="input" aria-label={`Unidad ${p?.nombre || ''}`} value={r.unidad} onChange={e => setUnidad(r.productoId, e.target.value)} style={{ width: 'auto', padding: '2px 4px' }}>
+                            <option value="u">u.</option>
+                            <option value="bulto">{(p?.bultoNombre || 'bulto').toLowerCase()} x{bx}</option>
+                          </select>
+                        )}
+                      </div>
+                      {r.unidad === 'bulto' && bx && n !== null && (
+                        <div role="note" data-testid="conversion-ingreso" style={{ fontSize: 11, color: 'var(--accent)' }}>{textoConversion(r, bx, p?.bultoNombre || 'bulto')}</div>
+                      )}
+                    </td>
                     <td><strong>{total}</strong></td>
                     <td><input className="qty-input" aria-label={`Costo unitario ${p?.nombre || ''}`} inputMode="decimal" placeholder="opcional" value={costos[r.productoId]?.costo ?? ''} onChange={e => setCosto(r.productoId, 'costo', e.target.value)} style={{ width: 84 }} /></td>
                     <td><button className="btn-icon" style={{ color: 'var(--danger)' }} onClick={() => quitar(r.productoId)} aria-label="Quitar">×</button></td>
@@ -191,6 +218,16 @@ const IngresoMercaderia = ({ productos, proveedores, stockMap, usuario, onListo,
         </div>
       )}
 
+      {renglones.length > 0 && resumen.renglones > 0 && (
+        <div role="note" data-testid="resumen-unidades-ingreso" style={{ fontSize: 13, marginBottom: 10 }}>
+          Vas a sumar <strong>{resumen.unidades} u.</strong> en {resumen.renglones} producto(s).
+        </div>
+      )}
+      {avisos.length > 0 && (
+        <div role="note" data-testid="avisos-ingreso" style={{ fontSize: 13, marginBottom: 10, padding: '8px 10px', borderRadius: 6, background: 'rgba(241,196,15,0.15)', border: '1px solid var(--warning, #f1c40f)' }}>
+          {avisos.map(a => <div key={a.productoId}>{'⚠️'} {a.texto}</div>)}
+        </div>
+      )}
       {previo && <div style={{ marginBottom: 12 }}><TextoSubtotales s={previo} testid="subtotales-previo" /></div>}
       {hayCostoCargado && (
         <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginBottom: 12 }}>

@@ -1,6 +1,6 @@
 # Quejas del cliente 2026-12-08 — diagnóstico y diseño de la solución
 
-> Estado: **fase 1 implementada (REQ-IDS en SPEC)**; fases 2 a 4 en diseño. Cada punto dice qué está confirmado en el código y qué es hipótesis.
+> Estado: **fases 1 a 4 implementadas** (REQ-IDS, REQ-PLX, REQ-RUB, REQ-IUN en SPEC). Migraciones a aplicar a mano en Supabase: 031, 032 y 033, en ese orden. Cada punto dice qué está confirmado en el código y qué es hipótesis.
 > Cuando se apruebe, cada fase se pasa a `harness/SPEC.md` como REQ/AC.
 
 ## Resumen

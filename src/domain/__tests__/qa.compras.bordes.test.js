@@ -96,7 +96,7 @@ describe('QA CPR', () => {
     expect(p.items).toHaveLength(2);
     expect(unidadesItem({ cantidad: 2, unidad: 'bulto', bultoX: 1 })).toBe(2);
     const r = marcarRecibido(p);
-    expect(r.formIngreso.items).toEqual([{ productoId: '1', ingreso: 24 }, { productoId: '2', ingreso: 5 }]);
+    expect(r.formIngreso.items).toEqual([{ productoId: '1', ingreso: 24, cantidad: 2, unidad: 'bulto', bultoX: 12 }, { productoId: '2', ingreso: 5 }]);
     expect(r.pedido.estado).toBe('recibido');
     expect(marcarEnviado(r.pedido).estado).toBe('recibido');
     expect(agregarItems(r.pedido, [{ productoId: 9, cantidad: 1 }])).toBe(r.pedido);

@@ -15,6 +15,7 @@ import { listarMarcas, resolverMarca } from './marcas';
 import { normalizarVentaPor, parsearBooleano, ventaPorEfectivo, normalizarBultoNombre } from './unidadVenta';
 import { parsearEscalasTexto, escalasATexto } from './precios';
 import { fechaDesdeCelda, errorLimitesArchivo, problemasDeFila, largoEncabezado } from './importacion';
+import { ordenarParaPlanilla, stockParaPlanilla, fechaHoraCorta, ETIQUETA_ORDEN_PLANILLA } from './planillaOrden';
 
 export const ENTIDADES = ['productos', 'clientes'];
 
@@ -678,15 +679,31 @@ export const filaExportProducto = (p = {}, { proveedores = [] } = {}) => {
   });
 };
 
+// AC-PLX-3: columna informativa con el stock de hoy. La importacion no la reconoce (no es ninguna
+// columna de la plantilla), asi que editarla no cambia nada: el stock solo se mueve por movimientos.
+export const COLUMNA_STOCK_ACTUAL = 'Stock actual (no se importa)';
+
+// ctx.modo: 'planilla' (orden del ultimo Excel, AC-PLX-2) | 'proveedor' | 'alfabetico' (default de antes).
+// ctx.orden: orden guardado de la planilla. ctx.stockMap: Map<id, stock> => agrega la columna de stock.
 export const armarExportProductos = (productos = [], ctx = {}, ahora = new Date()) => {
   const cols = columnasDe('productos');
-  const ordenados = (Array.isArray(productos) ? productos : []).filter(p => p && !p.deleted)
-    .sort((a, b) => String(a.nombre ?? '').localeCompare(String(b.nombre ?? ''), 'es'));
+  const ordenados = ordenarParaPlanilla(productos, { modo: ctx.modo || 'alfabetico', orden: ctx.orden, proveedores: ctx.proveedores });
+  const conStock = !!(ctx.stockMap && typeof ctx.stockMap.get === 'function');
+  const head = cols.map(c => csvSafe(c.label));
+  const filas = ordenados.map(p => {
+    const f = filaExportProducto(p, ctx);
+    return conStock ? [...f, stockParaPlanilla(ctx.stockMap, p.id)] : f;
+  });
+  const instrucciones = filasInstrucciones('productos', ctx);
+  if (conStock) {
+    instrucciones.push([csvSafe(COLUMNA_STOCK_ACTUAL), csvSafe(`Stock de hoy (${fechaHoraCorta(ahora)}), calculado con los movimientos. Es solo para mirar: al volver a subir el archivo se ignora. El stock se cambia en Stock → Ingreso o Ajuste.`)]);
+  }
+  if (ctx.modo) instrucciones.push(['Orden', csvSafe(ETIQUETA_ORDEN_PLANILLA[ctx.modo] || ctx.modo)]);
   return {
     nombreArchivo: NOMBRE_ARCHIVO_EXPORT_PRODUCTOS(ahora),
     hojas: [
-      { nombre: NOMBRE_HOJA.productos, filas: [cols.map(c => csvSafe(c.label)), ...ordenados.map(p => filaExportProducto(p, ctx))] },
-      { nombre: 'Instrucciones', filas: filasInstrucciones('productos', ctx) },
+      { nombre: NOMBRE_HOJA.productos, filas: [conStock ? [...head, COLUMNA_STOCK_ACTUAL] : head, ...filas] },
+      { nombre: 'Instrucciones', filas: instrucciones },
     ],
   };
 };

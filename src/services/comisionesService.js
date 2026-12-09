@@ -28,6 +28,7 @@ import {
 import { syncComisionesRubro, sondearMigracion005, MSG_FALTA_MIGRACION_005 } from './comisionesRubroService';
 import { getUsuarioSesion } from './sesion';
 import { cargarRendicionesLocales } from './rendicionService';
+import { bajarAliasRubros, leerAliasRubrosLocal } from './rubrosService';
 import { esAdmin, validarPinIngresado } from '../domain/permisos';
 
 export const MSG_FALTA_MIGRACION = 'Falta correr supabase/migrations/003_comisiones.sql en Supabase: no se pueden cerrar comisiones todavía.';
@@ -108,8 +109,11 @@ export const cargarDatosComisiones = async (periodo, { online = navigator.onLine
   // REQ-REN (AC-REN-5): solo rendiciones CONFIRMADAS por el servidor (el servidor solo descuenta
   // esas: con una pendiente local, cerrar_comisiones daria montos_inconsistentes).
   const rendiciones = ((await cargarRendicionesLocales())?.rendiciones || []).filter(r => r?.syncEstado === 'confirmada');
+  // REQ-RUB (AC-RUB-1): alias de rubros frescos (con conexion) para calcular igual que el servidor.
+  const aliasRubros = online ? (await bajarAliasRubros()).alias : leerAliasRubrosLocal();
   return {
     rendiciones,
+    aliasRubros: aliasRubros || [],
     pedidos: pedidos || [],
     clientes: clientes || [],
     vendedores: vendedores || [],

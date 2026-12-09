@@ -38,6 +38,7 @@ import {
   pullPedidosPendientes,
   pullPedidosSinEntregar,
 } from '../sync/syncService';
+import { leerVersionCatalogo, leerVersionCatalogoLocal, guardarVersionCatalogoLocal } from '../services/planillaOrdenService';
 
 const AppContext = createContext(null);
 
@@ -71,6 +72,8 @@ export const AppProvider = ({ children }) => {
   const [lastSync, setLastSync] = useState(null);
   const [syncError, setSyncError] = useState(null);
   const [syncNote, setSyncNote] = useState(null);
+  // AC-PLX-5: version del catalogo (ultimo cambio de productos en el servidor) vs la que bajo este equipo.
+  const [versionCatalogo, setVersionCatalogo] = useState(() => ({ servidor: null, local: leerVersionCatalogoLocal() }));
   const isSyncing = useRef(false);
   const lastMaestrosSyncRef = useRef(0);
   const lastFaltantesSyncRef = useRef(0);
@@ -211,7 +214,11 @@ export const AppProvider = ({ children }) => {
 
         step = 'downloadMaestros';
         console.log('3. downloadMaestros...');
+        // AC-PLX-5: la version se lee ANTES de bajar; si la bajada sale completa, este equipo la tiene.
+        const versionServidor = await leerVersionCatalogo();
         const rm = await downloadMaestros();
+        if (versionServidor && !rm?.incompletos?.length) guardarVersionCatalogoLocal(versionServidor);
+        setVersionCatalogo({ servidor: versionServidor, local: leerVersionCatalogoLocal() });
         // AC-IDS-4: si la bajada quedo incompleta se avisa (antes faltaban clientes en silencio).
         if (rm?.incompletos?.length) {
           const txt = `No se bajaron todos los datos (${rm.incompletos.map(x => `${x.tabla} ${x.bajados} de ${x.total}`).join(', ')}). Volvé a sincronizar.`;
@@ -595,6 +602,7 @@ export const AppProvider = ({ children }) => {
       lastSync,
       syncError,
       syncNote,
+      versionCatalogo,
       zonaActiva,
       setZona,
       syncNow,

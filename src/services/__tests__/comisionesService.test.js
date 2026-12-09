@@ -57,6 +57,11 @@ const mockRpcRubro = (fn, args) => {
   if (fn === 'admin_leer_comisiones_rubro') return Promise.resolve({ data: { ok: true, filas: mockSb.rubroRemoto }, error: null });
   return Promise.resolve({ data: { ok: true, filas: (args.p_filas || []).map(f => ({ ...f, id_enviado: f.id })), rechazadas: [] }, error: null });
 };
+// REQ-RUB: los alias de rubros se prueban aparte (rubrosAlias.test); aca sin alias y sin RPC extra.
+jest.mock('../rubrosService', () => ({
+  bajarAliasRubros: () => Promise.resolve({ ok: true, alias: [] }),
+  leerAliasRubrosLocal: () => [],
+}));
 jest.mock('../../lib/supabase', () => ({
   supabase: {
     rpc: (fn, args) => {

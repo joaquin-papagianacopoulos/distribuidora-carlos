@@ -175,9 +175,23 @@ describe('Ingreso de mercadería (REQ-ING)', () => {
     // MOD (REQ-INA2): ya no hay columna Factura por renglón (el tipo se elige arriba, para todo el ingreso).
     expect(ths).toEqual(['Código', 'Descripción', 'Stock actual', 'Ingreso', 'Stock total', 'Costo unit.']);
     expect(renglones()).toHaveLength(1);
-    expect(celdas(renglones()[0]).slice(0, 5)).toEqual(['A1', 'Alfajor Jorgito', '4', '', '4']);
+    // REQ-IUN (AC-IUN-1): la celda Ingreso suma el selector u./bulto (el Alfajor viene x24).
+    expect(celdas(renglones()[0]).slice(0, 3)).toEqual(['A1', 'Alfajor Jorgito', '4']);
+    expect(celdas(renglones()[0])[4]).toBe('4');
     await setValue(container.querySelector('input[aria-label="Ingreso Alfajor Jorgito"]'), '20');
     expect(celdas(renglones()[0])[4]).toBe('24');
+  });
+
+  it('AC-IUN-1 en bultos muestra la cuenta y suma en unidades', async () => {
+    await irAIngreso();
+    await buscar('a1');
+    await click(sugeridos()[0]);
+    await setValue(container.querySelector('input[aria-label="Ingreso Alfajor Jorgito"]'), '2');
+    await setValue(container.querySelector('select[aria-label="Unidad Alfajor Jorgito"]'), 'bulto');
+    expect(container.querySelector('[data-testid="conversion-ingreso"]').textContent).toBe('2 bultos × 24 = 48 u.');
+    expect(celdas(renglones()[0])[4]).toBe('52');
+    expect(container.querySelector('[data-testid="resumen-unidades-ingreso"]').textContent).toContain('48 u.');
+    expect(container.querySelector('select[aria-label="Unidad Coca Cola 500ml"]')).toBeNull();
   });
 
   it('AC-ING-2 buscar por descripción (sin tildes) y Enter agrega el primero', async () => {

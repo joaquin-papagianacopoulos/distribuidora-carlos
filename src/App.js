@@ -21,6 +21,7 @@ import Panel from './pages/Panel';
 import Catalogo from './pages/Catalogo';
 import { contarPorRevisar } from './domain/pedidosWeb';
 import { contarStockBajo } from './domain/stockBajo';
+import { contarSinSubir } from './domain/planillaOrden';
 import SelectorVendedor from './components/SelectorVendedor';
 import { useSync } from './sync/useSync';
 import { useActualizacionApp } from './hooks/useActualizacionApp';
@@ -86,6 +87,9 @@ const AppContent = () => {
 
   // REQ-STB (AC-STB-3): contador de productos con stock bajo en la pestaña Stock (solo admin, AC-SEC-4).
   const stockBajo = isAdmin ? contarStockBajo(productos || [], stockMap) : 0;
+
+  // AC-PLX-4: productos que quedaron solo en este equipo (los telefonos no los ven).
+  const productosSinSubir = isAdmin ? contarSinSubir(productos || []) : 0;
 
   // "Orden de entrega" lo puede ver cualquier usuario, sea cual sea su rol.
   const visibleTabs = isAdmin
@@ -227,6 +231,24 @@ const AppContent = () => {
           )}
         </div>
       </header>
+
+      {productosSinSubir > 0 && tab !== 'config' && (
+        <div
+          data-testid="aviso-productos-sin-subir"
+          style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+            padding: '8px 12px', background: 'var(--danger)', color: 'white', fontSize: 13,
+          }}
+        >
+          <span>{productosSinSubir} producto(s) sin subir a la nube: los teléfonos no ven esos cambios.</span>
+          <button
+            onClick={() => { setPedidoAEditar(null); setTab('config'); }}
+            style={{ background: 'white', color: '#111', border: 'none', borderRadius: 6, padding: '4px 10px', fontWeight: 700, cursor: 'pointer' }}
+          >
+            Subir
+          </button>
+        </div>
+      )}
 
       {actualizacion.disponible && (
         <div

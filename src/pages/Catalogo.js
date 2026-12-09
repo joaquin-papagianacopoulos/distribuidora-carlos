@@ -12,6 +12,7 @@ import {
   ordenarProductosCatalogo, moverEnLista, filasOfertasEditor, aplicarOfertasProducto, textosOfertasProducto,
 } from '../domain/catalogoPdf';
 import { subirFotoProducto, generarCatalogoPdf, subirOrdenCatalogo, bajarOrdenCatalogo } from '../services/catalogoService';
+import { bajarOrdenRubros, leerOrdenRubrosLocal } from '../services/rubrosService';
 import { subirProductosConPin } from '../services/productosAdminService';
 import { descargarArchivo } from '../utils/descargarArchivo';
 import { leerFilasArchivo } from '../services/lectorPlanillas';
@@ -35,6 +36,12 @@ const Catalogo = () => {
   const [opc, setOpc] = useState({ titulo: 'Catalogo', subtitulo: 'DISTRIBUCION MAYORISTA', autoSinStock: false, soloConFoto: false });
   const [progreso, setProgreso] = useState('');
   const loteRef = useRef(null);
+  // REQ-RUB (AC-RUB-5): orden de rubros (Configuración → Rubros), separado del nombre.
+  const [ordenRubros, setOrdenRubros] = useState(() => leerOrdenRubrosLocal());
+  useEffect(() => {
+    if (navigator.onLine === false) return;
+    bajarOrdenRubros().then((r) => { if (r?.orden) setOrdenRubros(r.orden); }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     // AC-CAT-11: si este equipo no tiene orden propio, baja el del servidor (equipo nuevo o caché borrado).
@@ -52,7 +59,7 @@ const Catalogo = () => {
   const resumen = useMemo(() => resumenCatalogo(productos, marcas), [productos, marcas]);
 
   // AC-CAT-5: la lista sale en el mismo orden que el PDF (puesto manual, después rubro y nombre).
-  const ordenCompleto = useMemo(() => ordenarProductosCatalogo(productos, mapa), [productos, mapa]);
+  const ordenCompleto = useMemo(() => ordenarProductosCatalogo(productos, mapa, { ordenRubros }), [productos, mapa, ordenRubros]);
   const puedeOrdenar = filtro === 'todos' && !buscar.trim();
   const lista = useMemo(() => {
     const q = buscar.trim().toLowerCase();
@@ -207,7 +214,7 @@ const Catalogo = () => {
     setOcupado(true); setMsg('');
     try {
       const r = await generarCatalogoPdf(productos, marcas, {
-        ...opc, stockDe: (id) => stockDe(stockMap, id), onProgreso: (h, t) => setProgreso(`Descargando fotos ${h}/${t}...`),
+        ...opc, ordenRubros, stockDe: (id) => stockDe(stockMap, id), onProgreso: (h, t) => setProgreso(`Descargando fotos ${h}/${t}...`),
       });
       descargarArchivo(r.file);
       setMsg(`PDF listo: ${r.productos} productos en ${r.paginas} pagina(s).${r.sinFotoDescargable ? ` ${r.sinFotoDescargable} foto(s) no se pudieron bajar y salen "SIN FOTO".` : ''}`);

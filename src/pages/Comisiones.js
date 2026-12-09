@@ -20,6 +20,7 @@ import {
 } from '../services/comisionesService';
 import { generarCierreComisionesFile, generarRemitoComisionesFile } from '../utils/pdfGen';
 import { hoyISO } from '../domain/validacion';
+import { sugerenciaParaSinPct } from '../domain/rubrosAlias';
 import {
   MODOS_REMITO, ETIQUETA_MODO, rangoRemito, armarRemitoVendedor, vendedoresConCierre,
 } from '../domain/remitoComisiones';
@@ -53,7 +54,7 @@ const CampoPin = ({ id, value, onChange }) => (
 );
 
 // ---------------- Avisos (AC-COM-6, AC-COMR-11) ----------------
-const Avisos = ({ avisos, onCargarPct }) => {
+const Avisos = ({ avisos, onCargarPct, rubrosConPct = [] }) => {
   const c = avisos.contadores;
   const c1 = avisos.vendedorSinPctRubro || [];
   const c2 = avisos.productosSinRubro || [];
@@ -78,7 +79,14 @@ const Avisos = ({ avisos, onCargarPct }) => {
           <strong>{c1.length}</strong> vendedor(es) sin % para un rubro vendido en el período (esas ventas comisionan 0):
           {c1.map(x => (
             <div key={`${x.vendedorId}|${x.clave}`} data-testid={`aviso-c1-${x.vendedorId}-${x.clave}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '2px 0 2px 8px' }}>
-              <span>{x.vendedor} · {x.rubro} · {x.pedidos} pedido(s) · {pesos(x.montoAfectado)} vendido</span>
+              <span>
+                {x.vendedor} · {x.rubro} · {x.pedidos} pedido(s) · {pesos(x.montoAfectado)} vendido
+                {/* REQ-RUB (AC-RUB-4): si es un nombre viejo de un rubro con %, se sugiere unificarlo. */}
+                {(() => {
+                  const sug = sugerenciaParaSinPct(x.rubro, rubrosConPct);
+                  return sug ? <span data-testid="aviso-c1-sugerencia" style={{ color: 'var(--accent)' }}> · ¿Es el mismo que "{sug}"? Unificalo en Configuración → Productos → Rubros.</span> : null;
+                })()}
+              </span>
               {onCargarPct && (
                 <button type="button" className="btn btn-ghost btn-sm" style={{ width: 'auto' }} onClick={() => onCargarPct(x)}>Cargar %</button>
               )}
@@ -678,7 +686,11 @@ const Comisiones = () => {
 
       {dashboard && (
         <>
-          <Avisos avisos={dashboard.avisos} onCargarPct={dashboard.modelo === 'rubro' ? abrirGridPct : null} />
+          <Avisos
+            avisos={dashboard.avisos}
+            onCargarPct={dashboard.modelo === 'rubro' ? abrirGridPct : null}
+            rubrosConPct={(datos?.tablaRubros || []).filter(f => f && !f.obsoleto && f.pct !== null && f.pct !== undefined).map(f => f.rubro)}
+          />
 
           {gridPct && (
             <ComisionRubroGrid

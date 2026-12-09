@@ -13,7 +13,8 @@
 /* global BigInt */
 import { texto, toNum, claveUnica, nuevoId, esFechaISO } from './validacion';
 import { isPedidoOculto, normalizePedidoFecha } from '../utils/pedidos';
-import { rubroDeRenglon, indexarTablaRubros, pctDe, vendedorIdPorNombre } from './rubros';
+import { indexarTablaRubros, pctDe, vendedorIdPorNombre } from './rubros';
+import { rubroDeRenglonVigente, rubroVigente, indexarAlias } from './rubrosAlias';
 import { esSinVendedor } from './vendedorPedido';
 
 // AC-COMR-13: versión del modelo de cálculo. Los servicios siempre mandan
@@ -325,7 +326,9 @@ export const subtotalRenglonCentavos = (item) => {
 // REQ-REN (AC-REN-5): `extras` = renglones de comision congelados en las rendiciones vigentes
 // del pedido ([{ rubroClave, rubro, subtotalCents }], negativos por devolucion/NC). Se suman por
 // clave igual que comision_rubro_base de la 014. Sin extras el resultado es el de siempre.
-export const baseRubrosPedido = (pedido, productosById, { extras = [] } = {}) => {
+// REQ-RUB (AC-RUB-1): `alias` (Map de indexarAlias) traduce la clave vieja del renglon a la vigente,
+// igual que comision_rubro_base de la 033. Sin alias el resultado es el de siempre.
+export const baseRubrosPedido = (pedido, productosById, { extras = [], alias = null } = {}) => {
   const items = Array.isArray(pedido?.items) ? pedido.items : [];
   const porClave = new Map();
   const sinRubro = [];
@@ -340,7 +343,7 @@ export const baseRubrosPedido = (pedido, productosById, { extras = [] } = {}) =>
     if (!st.valido || acumulado + st.cents > MAX_CENTAVOS_PEDIDO) { invalidos += 1; continue; }
     acumulado += st.cents;
     validos += 1;
-    const r = rubroDeRenglon(item, productosById);
+    const r = rubroDeRenglonVigente(item, productosById, alias);
     if (!r.clave) {
       sinRubro.push({ productoId: item?.productoId ?? null, nombre: texto(item?.nombre, 160), subtotalCents: st.cents });
       continue;
@@ -352,9 +355,11 @@ export const baseRubrosPedido = (pedido, productosById, { extras = [] } = {}) =>
   for (const x of Array.isArray(extras) ? extras : []) {
     const cents = Number(x?.subtotalCents);
     if (!Number.isSafeInteger(cents) || cents === 0) continue;
-    const clave = typeof x?.rubroClave === 'string' ? x.rubroClave : '';
-    if (!clave) { sinRubro.push({ productoId: null, nombre: 'Rendición', subtotalCents: cents }); continue; }
-    if (!porClave.has(clave)) porClave.set(clave, { rubro: texto(x?.rubro, 120), clave, subtotalCents: 0 });
+    const claveOriginal = typeof x?.rubroClave === 'string' ? x.rubroClave : '';
+    if (!claveOriginal) { sinRubro.push({ productoId: null, nombre: 'Rendición', subtotalCents: cents }); continue; }
+    const v = rubroVigente(alias, claveOriginal, x?.rubro);
+    const clave = v.alias ? v.clave : claveOriginal;
+    if (!porClave.has(clave)) porClave.set(clave, { rubro: v.alias ? v.rubro : texto(x?.rubro, 120), clave, subtotalCents: 0 });
     porClave.get(clave).subtotalCents += cents;
   }
   const porRubro = [...porClave.values()].sort((a, b) => (a.clave < b.clave ? -1 : a.clave > b.clave ? 1 : 0));
@@ -685,7 +690,7 @@ export const armarLinea = (pedido, { clientes, vendedores, asignacionBorrador = 
 // ---------------------------------------------------------------------------
 const pctPorClaveDe = (indiceTabla, vendedorId) => (clave) => (vendedorId ? pctDe(indiceTabla, vendedorId, clave) : null);
 
-export const armarLineaRubro = (pedido, { clientes, vendedores, productosById, indiceTabla, asignacionBorrador = null } = {}, config = CONFIG_COMISIONES) => {
+export const armarLineaRubro = (pedido, { clientes, vendedores, productosById, indiceTabla, asignacionBorrador = null, alias = null } = {}, config = CONFIG_COMISIONES) => {
   const { cliente, porNombre } = buscarCliente(pedido, clientes);
   const totalCents = aCentavos(pedido?.total);
   const totalOk = totalCents !== null && totalCents >= 0 ? totalCents : 0;
@@ -693,7 +698,7 @@ export const armarLineaRubro = (pedido, { clientes, vendedores, productosById, i
   const cargaDeOtro = esCargaDeOtroVendedor(pedido, cliente, vendedores, config);
   const { asignacion, asignacionErrores, asignacionConfirmada } = resolverAsignacion(pedido, cliente, vendedores, asignacionBorrador, config);
   const sinComision = asignacion?.modo === 'sin_comision';
-  const base = baseRubrosPedido(pedido, productosById, { extras: pedido?.comisionExtras });
+  const base = baseRubrosPedido(pedido, productosById, { extras: pedido?.comisionExtras, alias });
 
   const avisosRubro = { sinPct: [], sinRubro: sinComision ? [] : base.sinRubro, vendedorSinId: [], invalidos: sinComision ? 0 : base.invalidos };
   let partes = [];
@@ -769,7 +774,7 @@ const acumularPartes = (acc, partes) => {
 // que no estaba en el cierre usa el % vigente: supuesto S6).
 const ajusteRubro = (l, pedido, prev, sigueContando, ctx) => {
   const asignacion = l.asignacion || { modo: null, partes: [] };
-  const base = sigueContando ? baseRubrosPedido(pedido, ctx.productosById, { extras: pedido?.comisionExtras }) : { porRubro: [], sinRubro: [], invalidos: 0 };
+  const base = sigueContando ? baseRubrosPedido(pedido, ctx.productosById, { extras: pedido?.comisionExtras, alias: ctx.alias }) : { porRubro: [], sinRubro: [], invalidos: 0 };
   const cerrado = new Map();
   acumularPartes(cerrado, l.partes);
   acumularPartes(cerrado, prev.partes);
@@ -1078,6 +1083,7 @@ export const armarDashboard = ({
   pedidos, clientes, vendedores, cierres, borrador, periodo,
   modelo, productos, tablaRubros, pendientesRubro = 0, faltaMigracion005 = false,
   rendiciones = [],
+  aliasRubros = [],
 }, config = CONFIG_COMISIONES) => {
   const vp = validarPeriodo(periodo, config);
   // REQ-REN (AC-REN-5): total y base de cada pedido netos de sus rendiciones vigentes y
@@ -1091,12 +1097,14 @@ export const armarDashboard = ({
   const esRubro = modelo === 'rubro';
   const productosById = indexarProductos(productos);
   const indiceTabla = indexarTablaRubros(tablaRubros);
+  // REQ-RUB (AC-RUB-1): nombres viejos de rubro => clave vigente (misma traduccion que el servidor).
+  const alias = indexarAlias(aliasRubros);
   const lineas = clas.incluidos
     .map(p => (esRubro
-      ? armarLineaRubro(p, { clientes, vendedores, productosById, indiceTabla, asignacionBorrador: asign[pedidoIdComision(p)] || null }, config)
+      ? armarLineaRubro(p, { clientes, vendedores, productosById, indiceTabla, alias, asignacionBorrador: asign[pedidoIdComision(p)] || null }, config)
       : armarLinea(p, { clientes, vendedores, asignacionBorrador: asign[pedidoIdComision(p)] || null }, config)))
     .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.clienteNombre).localeCompare(String(b.clienteNombre), 'es'));
-  const ajustes = calcularAjustesPendientes(pedidos, cierres, config, { productosById, indiceTabla, vendedores });
+  const ajustes = calcularAjustesPendientes(pedidos, cierres, config, { productosById, indiceTabla, vendedores, alias });
   const avisos = calcularAvisos(lineas, clas.noEntregados, clas.sinSincronizar);
   const resumenPorVendedor = resumirPorVendedor(lineas, ajustes);
   const sumC = (arr, k) => arr.reduce((acc, x) => acc + (aCentavos(x[k]) || 0), 0);
