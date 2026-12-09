@@ -23,6 +23,7 @@ import { contarPorRevisar } from './domain/pedidosWeb';
 import { contarStockBajo } from './domain/stockBajo';
 import SelectorVendedor from './components/SelectorVendedor';
 import { useSync } from './sync/useSync';
+import { useActualizacionApp } from './hooks/useActualizacionApp';
 import { limpiarCacheLocal } from './services/limpiarCache';
 import { evaluarBorradoCache } from './services/respaldoService';
 import { textoPendientes, confirmacionEscritaValida } from './domain/respaldo';
@@ -59,6 +60,8 @@ const AppContent = () => {
   // REQ-EDP (AC-EDP-1): id local del pedido que se esta editando en la pestana Nuevo pedido (null = pedido nuevo).
   const [pedidoAEditar, setPedidoAEditar] = useState(null);
   const { syncing, lastSync, error, syncNote, syncNow } = useSync();
+  // REQ-UPD: version nueva publicada => recarga sola en un momento seguro o muestra el aviso.
+  const actualizacion = useActualizacionApp({ logueado: !!vendedorActual, tab, editandoPedido: pedidoAEditar !== null });
   // S-COM-11: permiso entero validado (src/domain/permisos). Un "1" en texto o
   // cualquier valor raro no habilita admin/armador: cae en las pestañas de vendedor.
   const isAdmin = esAdmin(vendedorActual?.permiso);
@@ -224,6 +227,24 @@ const AppContent = () => {
           )}
         </div>
       </header>
+
+      {actualizacion.disponible && (
+        <div
+          data-testid="aviso-actualizacion"
+          style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+            padding: '8px 12px', background: 'var(--accent, #2563eb)', color: 'white', fontSize: 13,
+          }}
+        >
+          <span>Hay una versión nueva de la app.</span>
+          <button
+            onClick={actualizacion.actualizar}
+            style={{ background: 'white', color: '#111', border: 'none', borderRadius: 6, padding: '4px 10px', fontWeight: 700, cursor: 'pointer' }}
+          >
+            Actualizar
+          </button>
+        </div>
+      )}
 
       <nav className="top-nav">
         {visibleTabs.map(t => (
