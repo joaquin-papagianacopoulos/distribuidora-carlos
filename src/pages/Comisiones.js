@@ -18,7 +18,11 @@ import { vendedoresParaSelector } from '../domain/vendedores';
 import {
   cargarDatosComisiones, guardarBorrador, confirmarCierre, anularCierre, syncComisiones,
 } from '../services/comisionesService';
-import { generarCierreComisionesFile } from '../utils/pdfGen';
+import { generarCierreComisionesFile, generarRemitoComisionesFile } from '../utils/pdfGen';
+import { hoyISO } from '../domain/validacion';
+import {
+  MODOS_REMITO, ETIQUETA_MODO, rangoRemito, armarRemitoVendedor, vendedoresConCierre,
+} from '../domain/remitoComisiones';
 
 const pesos = (n) => `$${Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fechaCorta = (iso) => String(iso || '').slice(0, 10).split('-').reverse().join('/');
@@ -338,6 +342,97 @@ const Historial = ({ cierres, onPdf, onAnular, procesando }) => {
           })()}
         </div>
       ))}
+    </div>
+  );
+};
+
+// ---------------- Remito del vendedor (AC-COM-18) ----------------
+// Remito en PDF de lo cerrado de un vendedor, por día / semana / mes. Toma los
+// cierres vigentes y filtra por fecha del pedido; todo el armado está en el dominio.
+const RemitoVendedor = ({ cierres, emitidoPor, onError }) => {
+  const [vendedor, setVendedor] = useState('');
+  const [modo, setModo] = useState('mes');
+  const [fecha, setFecha] = useState(() => hoyISO());
+  const [generando, setGenerando] = useState(false);
+  const vendedores = useMemo(() => vendedoresConCierre(cierres), [cierres]);
+  const elegido = vendedor || vendedores[0] || '';
+  const rango = useMemo(() => rangoRemito(modo, fecha), [modo, fecha]);
+  const remito = useMemo(
+    () => (rango && elegido ? armarRemitoVendedor(cierres, { vendedor: elegido, ...rango }) : null),
+    [cierres, elegido, rango],
+  );
+
+  const crear = async () => {
+    if (!remito || remito.vacio) return;
+    // window.open sincrónico (antes del await) para que el celular no bloquee la pestaña.
+    const w = window.open('', '_blank');
+    setGenerando(true);
+    try {
+      const file = await generarRemitoComisionesFile(remito, { emitidoPor, emitidoAt: Date.now() });
+      const url = URL.createObjectURL(file);
+      if (w) w.location.href = url;
+      else window.location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      if (w) w.close();
+      onError(`No se pudo generar el remito: ${e?.message || String(e)}`);
+    } finally {
+      setGenerando(false);
+    }
+  };
+
+  return (
+    <div className="card" data-testid="remito-vendedor">
+      <div style={{ fontWeight: 700, marginBottom: 8 }}>Remito del vendedor (PDF)</div>
+      {vendedores.length === 0 ? (
+        <div style={{ color: 'var(--text3)', fontSize: 13 }}>Cuando haya un cierre confirmado vas a poder armar el remito de cada vendedor.</div>
+      ) : (
+        <>
+          <label style={{ display: 'block' }}>
+            <span className="input-label">Vendedor</span>
+            <select className="input" aria-label="Vendedor del remito" value={elegido} onChange={(e) => setVendedor(e.target.value)}>
+              {vendedores.map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <div style={{ display: 'flex', gap: 6, marginTop: 8 }} role="group" aria-label="Período del remito">
+            {MODOS_REMITO.map(m => (
+              <button
+                key={m}
+                type="button"
+                className={`btn btn-sm ${modo === m ? 'btn-primary' : 'btn-ghost'}`}
+                aria-pressed={modo === m}
+                style={{ flex: 1 }}
+                onClick={() => setModo(m)}
+              >
+                {ETIQUETA_MODO[m]}
+              </button>
+            ))}
+          </div>
+          <label style={{ display: 'block', marginTop: 8 }}>
+            <span className="input-label">{modo === 'dia' ? 'Día' : modo === 'semana' ? 'Un día de la semana' : 'Un día del mes'}</span>
+            <input className="input" type="date" aria-label="Fecha del remito" value={fecha} onChange={(e) => setFecha(e.target.value)} />
+          </label>
+          {!rango && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13, marginTop: 6 }}>Elegí una fecha válida.</div>}
+          {rango && (
+            <div data-testid="remito-resumen" style={{ fontSize: 13, marginTop: 8, color: 'var(--text2)' }}>
+              {rango.desde === rango.hasta ? fechaCorta(rango.desde) : `${fechaCorta(rango.desde)} al ${fechaCorta(rango.hasta)}`}
+              {remito && !remito.vacio
+                ? ` · ${remito.totales.pedidos} pedidos · ${remito.totales.clientes} clientes · vendido ${pesos(remito.totales.totalVendido)} · comisión `
+                : ' · sin pedidos cerrados de este vendedor en ese período'}
+              {remito && !remito.vacio && <strong>{pesos(remito.totales.totalComision)}</strong>}
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ marginTop: 8 }}
+            disabled={!remito || remito.vacio || generando}
+            onClick={crear}
+          >
+            {generando ? 'Generando…' : 'Crear remito PDF'}
+          </button>
+        </>
+      )}
     </div>
   );
 };
@@ -662,6 +757,12 @@ const Comisiones = () => {
               </div>
             </div>
           )}
+
+          <RemitoVendedor
+            cierres={datos.cierres}
+            emitidoPor={vendedorActual?.nombre}
+            onError={(texto) => setMensaje({ tipo: 'error', texto })}
+          />
 
           <Historial cierres={datos.cierres} onPdf={verPdf} onAnular={anular} procesando={procesando} />
         </>

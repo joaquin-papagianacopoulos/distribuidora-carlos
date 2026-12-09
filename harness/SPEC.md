@@ -174,6 +174,7 @@ Contexto: el producto ya tiene el campo **Bulto x** (`bultoX`, cuántas unidades
 - **AC-COM-14** Historial de cierres con sus totales, y exportación a PDF de un cierre (resumen por vendedor + detalle). El PDF usa el mismo generador de la app (`pdfGen`).
 - **AC-COM-15** Cálculos, filtros, divisiones y validaciones (suma = 100 %, redondeos, montos negativos/NaN) son funciones puras en `src/domain/comisiones.js` con tests.
 - **AC-COM-16** Persistencia offline-first como el resto: store IndexedDB nuevo con id UUID, sincronización por upsert y migración `supabase/migrations/003_comisiones.sql` con RLS y sin política de borrado para los cierres. Dos admins cerrando el mismo período desde dos dispositivos no puede dejar pedidos contados en dos cierres vigentes (restricción única en Supabase o validación equivalente).
+- **AC-COM-18** En Comisiones, el admin puede crear un **remito en PDF del cierre de un vendedor** filtrando por **día, semana (lunes a domingo) o mes**. Toma los cierres vigentes/pendientes (no anulados ni rechazados) y filtra por fecha del pedido; muestra resumen por día, por cliente y el detalle renglón por renglón (fecha, cliente, pedido, rubro, subtotal, %, asignación, comisión) con totales. Lógica pura en `src/domain/remitoComisiones.js`, dibujo en `pdfGen.generarRemitoComisionesFile`.
 
 ---
 

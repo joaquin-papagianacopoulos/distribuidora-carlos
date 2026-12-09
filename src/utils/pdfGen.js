@@ -2,6 +2,7 @@
 import { getOrdenEntrega } from './ordenEntrega';
 import { isPedidoVisible, normalizePedidoFecha } from './pedidos';
 import { filasPdfCierre } from '../domain/comisiones';
+import { filasPdfRemito } from '../domain/remitoComisiones';
 import { filasBoleta, numerarFilasBoleta } from '../domain/gruposFactura';
 import { totalesBoleta } from '../domain/precios';
 import { layoutPieBoleta, encabezadoComprobante, ESTILO_TABLA_COMPACTA, ESTILO_ITEMS_REMITO, COLOR_LINEA_TABLA, FUENTE_REMITO } from '../domain/boletaLayout';
@@ -496,6 +497,60 @@ export const generarCierreComisionesFile = async (cierre) => {
   const { doc, filename } = await buildCierreComisionesDoc(cierre);
   const blob = doc.output('blob');
   return new File([blob], filename, { type: 'application/pdf' });
+};
+
+// ---- REQ-COM (AC-COM-18): remito de comisiones de un vendedor (dia/semana/mes) ----
+// Las filas salen del dominio (filasPdfRemito); acá solo se dibujan.
+export const generarRemitoComisionesFile = async (remito, { emitidoPor = '', emitidoAt = Date.now() } = {}) => {
+  const { jsPDF } = await import('jspdf');
+  const { applyPlugin } = await import('jspdf-autotable');
+  applyPlugin(jsPDF);
+
+  const f = filasPdfRemito(remito, { emitidoPor, emitidoAt });
+  const doc = new jsPDF({ orientation: 'portrait' });
+  const estilo = {
+    theme: 'grid',
+    styles: ESTILO_TABLA_COMPACTA,
+    headStyles: { fillColor: [255, 255, 255], textColor: 0, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [235, 235, 235] },
+  };
+
+  doc.setTextColor(0, 0, 0);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text(f.titulo, 14, 14);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text(f.subtitulo, 14, 20);
+  if (f.cierres.length) doc.text(doc.splitTextToSize(`Cierres: ${f.cierres.join(' · ')}`, 180), 14, 25);
+  const tituloTabla = (txt, y) => { doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text(txt, 14, y); doc.setFont('helvetica', 'normal'); };
+
+  let y = f.cierres.length ? 33 : 28;
+  if (f.detalle.length > 1) {
+    tituloTabla('Resumen por día', y);
+    doc.autoTable({ ...estilo, startY: y + 2, head: [f.headResumenDia], body: f.resumenDia, columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } } });
+    y = (doc.lastAutoTable?.finalY || y) + 8;
+    tituloTabla('Resumen por cliente', y);
+    doc.autoTable({ ...estilo, startY: y + 2, head: [f.headResumenCliente], body: f.resumenCliente, columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } } });
+    y = (doc.lastAutoTable?.finalY || y) + 8;
+  } else {
+    doc.text('Sin pedidos cerrados de este vendedor en el período.', 14, y);
+    y += 8;
+  }
+  tituloTabla('Detalle', y);
+  doc.autoTable({
+    ...estilo,
+    startY: y + 2,
+    head: [f.headDetalle],
+    body: f.detalle,
+    columnStyles: { 4: { halign: 'right' }, 5: { halign: 'right' }, 7: { halign: 'right' } },
+    didParseCell: (d) => {
+      if (d.section === 'body' && d.row.index === f.detalle.length - 1) d.cell.styles.fontStyle = 'bold';
+    },
+  });
+
+  const blob = doc.output('blob');
+  return new File([blob], f.filename, { type: 'application/pdf' });
 };
 
 // REQ-HPR (AC-HPR-2/3): PDF de cambios de precio. `filas` viene de resumirCambiosPrecio
