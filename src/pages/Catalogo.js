@@ -18,6 +18,12 @@ import { descargarArchivo } from '../utils/descargarArchivo';
 import { leerFilasArchivo } from '../services/lectorPlanillas';
 import { planificarImportacion } from '../domain/plantillas';
 import { cambiosSoloPrecios, textoResumenPrecios } from '../domain/actualizarPrecios';
+import { ocultosConFoto, productoVisibleEnTienda, descartarOcultos } from '../domain/ocultosConFoto';
+import AvisoOcultosConFoto from '../components/AvisoOcultosConFoto';
+
+const CLAVE_VISTOS = 'catalogoOcultosVistos';
+const leerVistos = () => { try { return JSON.parse(localStorage.getItem(CLAVE_VISTOS)) || {}; } catch { return {}; } };
+const guardarVistos = (v) => { try { localStorage.setItem(CLAVE_VISTOS, JSON.stringify(v)); } catch { /* sin almacenamiento */ } };
 
 const FILTROS = [
   ['todos', 'Todos'], ['sinfoto', 'Sin foto'], ['ocultos', 'Ocultos'], ['sinstock', 'Sin stock'],
@@ -36,6 +42,37 @@ const Catalogo = () => {
   const [opc, setOpc] = useState({ titulo: 'Catalogo', subtitulo: 'DISTRIBUCION MAYORISTA', autoSinStock: false, soloConFoto: false });
   const [progreso, setProgreso] = useState('');
   const loteRef = useRef(null);
+  // AC-CAT-12: ocultos (PDF o tienda) que ahora tienen foto. Nunca se muestran solos: se pregunta.
+  const [avisoOcultos, setAvisoOcultos] = useState([]);
+  const revisarOcultos = async () => {
+    try {
+      const [ps, ms] = await Promise.all([getProductos(), getCatalogoMarcas()]);
+      setAvisoOcultos(ocultosConFoto(ps, indexarMarcas(ms), leerVistos()));
+    } catch { /* sin aviso */ }
+  };
+  const dejarOcultos = (items) => { guardarVistos(descartarOcultos(leerVistos(), items)); setAvisoOcultos([]); };
+  const mostrarOcultos = async (elegidos, resto) => {
+    setOcupado(true);
+    try {
+      for (const { producto } of elegidos) {
+        await updateProducto(productoVisibleEnTienda(producto));
+        const m = mapa.get(String(producto.id));
+        if (m?.oculto) await putCatalogoMarca(aplicarCambioMarca(m, producto.id, { oculto: false }));
+      }
+      guardarVistos(descartarOcultos(leerVistos(), resto));
+      setMarcas(await getCatalogoMarcas());
+      let extra = ' Quedaron guardados en este equipo: ingresá tu PIN y tocá "Subir precios a la tienda" para que la tienda web los vea.';
+      if (pin) {
+        const s = await subirProductosConPin(pin);
+        extra = s?.ok === false ? ` Guardados acá; no se pudo subir: ${s.mensaje}` : ' La tienda web ya los muestra.';
+      }
+      setMsg(`${elegidos.length} producto(s) ahora visibles.${extra}`);
+      setAvisoOcultos([]);
+      await recargar?.();
+    } catch (e) {
+      setMsg(`No se pudieron mostrar: ${e.message}`);
+    } finally { setOcupado(false); }
+  };
   // REQ-RUB (AC-RUB-5): orden de rubros (Configuración → Rubros), separado del nombre.
   const [ordenRubros, setOrdenRubros] = useState(() => leerOrdenRubrosLocal());
   useEffect(() => {
@@ -142,7 +179,7 @@ const Catalogo = () => {
     const r = await subirFotoProducto(pin, p, file);
     setOcupado(false);
     setMsg(r.ok ? (r.subido ? `Foto de ${p.nombre} subida.` : `Foto guardada en este equipo; no se pudo subir el producto: ${r.mensaje}`) : r.mensaje);
-    if (r.ok) await recargar?.();
+    if (r.ok) { await recargar?.(); await revisarOcultos(); }
   };
 
   const elegirLote = (files) => {
@@ -165,6 +202,7 @@ const Catalogo = () => {
     if (loteRef.current) loteRef.current.value = '';
     setMsg(`${ok} foto(s) subidas.${fallos.length ? ` Con error: ${fallos.slice(0, 5).join(' | ')}` : ''}`);
     await recargar?.();
+    await revisarOcultos();
   };
 
   // AC-CAT-10: actualizar SOLO precios desde un Excel. No crea productos ni toca el orden del PDF,
@@ -192,8 +230,9 @@ const Catalogo = () => {
         }
       }
       setPrecioRes(r);
-      setMsg(`${textoResumenPrecios(r)}${subida} El orden del PDF no se tocó.`);
+      setMsg(`${textoResumenPrecios(r)}${subida} El orden del PDF y los productos ocultos no se tocaron.`);
       await recargar?.();
+      await revisarOcultos();
     } catch (e) {
       setMsg(`No se pudo leer el Excel: ${e.message}`);
     } finally {
@@ -217,6 +256,7 @@ const Catalogo = () => {
         ...opc, ordenRubros, stockDe: (id) => stockDe(stockMap, id), onProgreso: (h, t) => setProgreso(`Descargando fotos ${h}/${t}...`),
       });
       descargarArchivo(r.file);
+      await revisarOcultos();
       setMsg(`PDF listo: ${r.productos} productos en ${r.paginas} pagina(s).${r.sinFotoDescargable ? ` ${r.sinFotoDescargable} foto(s) no se pudieron bajar y salen "SIN FOTO".` : ''}`);
     } catch (e) {
       setMsg(`No se pudo generar el PDF: ${e.message}`);
@@ -234,6 +274,7 @@ const Catalogo = () => {
 
   return (
     <div className="page" data-testid="pagina-catalogo">
+      {avisoOcultos.length > 0 && <AvisoOcultosConFoto items={avisoOcultos} ocupado={ocupado} onMostrar={mostrarOcultos} onDejar={dejarOcultos} />}
       <h1 className="page-title">Catálogo PDF y fotos</h1>
 
       <div className="card" style={{ marginBottom: 12 }}>
