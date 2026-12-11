@@ -66,7 +66,9 @@ describe('AC-RTO-1 encabezado del remito', () => {
   it('AC-FAB-4 retrocompatible: 5 parametros siguen andando', async () => {
     const f = await generarFacturaFile(pedido(), { nombre: 'x' }, { nombre: 'y' }, 100, 3);
     expect((await leer(f)).startsWith('%PDF')).toBe(true);
-    expect(buscar(/^3$/)).toHaveLength(1);
+    expect(buscar(/^PRODUCTOS$/)).toHaveLength(1);
+    expect(buscar(/^2$/).filter(x => x.y < 30)).toHaveLength(1); // cantidad de productos de la boleta (el numero de orden ya no se imprime)
+    expect(buscar(/^ORDEN$/)).toHaveLength(0);
   });
 });
 
@@ -186,7 +188,7 @@ describe('REQ-RED2 el remito no dice Redondeo ni Subtotal', () => {
     expect(buscar(/^Total a cobrar:/)).toHaveLength(1);
   });
 
-  it('AC-RTO-10 un nombre de cliente larguísimo se achica para no pisar la caja ORDEN', async () => {
+  it('AC-RTO-10 un nombre de cliente larguísimo se achica para no pisar la caja PRODUCTOS', async () => {
     const largo = 'Distribuidora Mayorista de Golosinas y Bebidas del Litoral Sociedad de Responsabilidad Limitada';
     await generarFacturaFile(pedido({ clienteNombre: largo, vendedorNombre: 'Jorge' }), {}, {}, 0, 12);
     const cli = vistos().find(x => x.t.startsWith('Distribuidora Mayorista'));

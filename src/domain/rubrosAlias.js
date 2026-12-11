@@ -70,7 +70,7 @@ export const sugerirUnificaciones = (rubros = []) => {
  * productos, en la tabla de % y en los renglones de pedidos, con cuantos de cada uno.
  * Devuelve [{ rubro, clave, productos, pcts, pedidos, alias: {clave, rubro} | null }] por nombre.
  */
-export const inventarioRubros = ({ productos = [], tablaRubros = [], pedidos = [], alias = null } = {}) => {
+export const inventarioRubros = ({ productos = [], tablaRubros = [], pedidos = [], alias = null, eliminados = [] } = {}) => {
   const m = new Map();
   const entrada = (nombre) => {
     const r = normalizarRubro(nombre);
@@ -104,8 +104,13 @@ export const inventarioRubros = ({ productos = [], tablaRubros = [], pedidos = [
     const v = rubroVigente(alias, e.clave, e.rubro);
     if (v.alias) e.alias = { clave: v.clave, rubro: v.rubro };
   }
-  return [...m.values()].sort((a, b) => porTexto(a.rubro, b.rubro));
+  // Un rubro eliminado solo se oculta mientras no tenga productos (si vuelve a usarse, reaparece).
+  const ocultos = new Set((Array.isArray(eliminados) ? eliminados : []).map(String));
+  return [...m.values()].filter(e => !(ocultos.has(e.clave) && e.productos === 0)).sort((a, b) => porTexto(a.rubro, b.rubro));
 };
+
+/** Un rubro se puede eliminar solo si no tiene productos (no se borra nada, solo se oculta). */
+export const puedeEliminarRubro = (entrada) => !!entrada && Number(entrada.productos) === 0;
 
 /** AC-RUB-3: valida "unificar A en B" antes de llamar al servidor. */
 export const validarUnificacion = (desde, hasta) => {

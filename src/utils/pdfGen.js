@@ -1,5 +1,4 @@
 // src/utils/pdfGen.js - Generacion de PDFs
-import { getOrdenEntrega } from './ordenEntrega';
 import { isPedidoVisible, normalizePedidoFecha } from './pedidos';
 import { filasPdfCierre } from '../domain/comisiones';
 import { filasPdfRemito } from '../domain/remitoComisiones';
@@ -275,24 +274,27 @@ const buildFacturaDoc = async (pedido, cliente, vendedor, deudaPendiente = 0, or
   doc.setFontSize(10);
   doc.text(`Fecha: ${fecha}`, 150, 10);
 
-  // El numero override viene de "Orden de entrega": se calcula al imprimir
-  // (renumerando segun quien tiene pedido en su zona), no queda guardado en el pedido.
-  const ordenEntrega = ordenOverride ?? getOrdenEntrega(pedido);
-  if (ordenEntrega) {
-    doc.setDrawColor(0, 0, 0);
-    doc.setLineWidth(0.8);
-    doc.rect(174, 13, 22, 15);
-    doc.setFont(fuente, 'normal');
-    doc.setFontSize(6);
-    doc.text('ORDEN', 185, 17, { align: 'center' });
-    doc.setFontSize(15);
-    doc.text(String(ordenEntrega), 185, 26, { align: 'center' });
-  }
+  // Filas de la tabla: renglones sueltos y grupos (REQ-AGR). Los totales salen siempre
+  // de los items, nunca de las filas (no hay doble conteo).
+  const sortedItems = [...(pedido.items || [])].sort((a, b) => alpha(a.nombre, b.nombre));
+  const { filas, items: cantItems } = numerarFilasBoleta(
+    filasBoleta(pedido.items || [], pedido.grupos, { modo: opciones?.modoGrupos === 'solo_grupos' ? 'solo_grupos' : 'detalle' }),
+  );
+
+  // Caja arriba a la derecha: cantidad de productos de la boleta (reemplaza al numero de orden de entrega).
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.8);
+  doc.rect(174, 13, 22, 15);
+  doc.setFont(fuente, 'normal');
+  doc.setFontSize(6);
+  doc.text('PRODUCTOS', 185, 17, { align: 'center' });
+  doc.setFontSize(15);
+  doc.text(String(cantItems), 185, 26, { align: 'center' });
 
   // Cliente grande (prioridad visual)
   const clienteNombreBig = pedido.clienteNombre || cliente?.nombre || 'Sin nombre';
   doc.setFont(fuente, 'normal');
-  const anchoTexto = ordenEntrega ? 156 : 182; // la caja ORDEN ocupa el borde derecho
+  const anchoTexto = 156; // la caja PRODUCTOS ocupa el borde derecho
   const cli = ajustarTexto(doc, clienteNombreBig, anchoTexto, 14, 8);
   doc.setFontSize(cli.size);
   doc.text(cli.texto, 14, 18);
@@ -318,12 +320,6 @@ const buildFacturaDoc = async (pedido, cliente, vendedor, deudaPendiente = 0, or
   doc.setFontSize(ven.size);
   doc.text(ven.texto, 196, 5.5, { align: 'right' });
 
-  // Filas de la tabla: renglones sueltos y grupos (REQ-AGR). Los totales salen siempre
-  // de los items, nunca de las filas (no hay doble conteo).
-  const sortedItems = [...(pedido.items || [])].sort((a, b) => alpha(a.nombre, b.nombre));
-  const { filas, items: cantItems } = numerarFilasBoleta(
-    filasBoleta(pedido.items || [], pedido.grupos, { modo: opciones?.modoGrupos === 'solo_grupos' ? 'solo_grupos' : 'detalle' }),
-  );
   // AC-RTO-9: el precio por unidad sale SIEMPRE; si el renglon va en bultos, ademas el precio del bulto.
   const rows = filas.map(f => [f.nro ?? '', f.nombre, f.cantidadTexto, f.precioUnitTexto ?? f.precioTexto ?? '', f.precioBultoTexto ?? '', `$${Number(f.subtotal).toLocaleString('es-AR')}`]);
 

@@ -109,3 +109,49 @@ export const guardarOrdenRubros = async (pin, lista) => {
     return { ok: false, motivo: 'red', mensaje: 'No se pudo subir el orden de rubros.' };
   }
 };
+
+// ---- Eliminar rubros sin productos (migracion 035): solo se ocultan, no se borra nada ----
+const CLAVE_ELIMINADOS = 'rubrosEliminados';
+export const MSG_FALTA_035 = 'Falta aplicar la migración 035 en Supabase: no se pueden eliminar rubros todavía.';
+const falta035 = (error) => ['PGRST202', '42883', '42P01'].includes(String(error?.code));
+
+export const leerRubrosEliminadosLocal = () => {
+  const v = leerJson(CLAVE_ELIMINADOS, []);
+  return Array.isArray(v) ? v : [];
+};
+
+/** Claves de rubros eliminados del servidor (y las deja en este equipo). Sin conexion o sin la 035: las locales. */
+export const bajarRubrosEliminados = async () => {
+  try {
+    const { data, error } = await supabase.rpc('rubros_eliminados_lista');
+    if (error || !data || data.ok === false) return { ok: false, eliminados: leerRubrosEliminadosLocal() };
+    const eliminados = Array.isArray(data.eliminados) ? data.eliminados.map(String) : [];
+    guardarJson(CLAVE_ELIMINADOS, eliminados);
+    return { ok: true, eliminados };
+  } catch (e) {
+    return { ok: false, eliminados: leerRubrosEliminadosLocal() };
+  }
+};
+
+/** Elimina (oculta) un rubro sin productos, con PIN de admin. */
+export const eliminarRubro = async (pin, rubro) => {
+  const nombre = String(rubro ?? '').trim();
+  if (!nombre) return { ok: false, motivo: 'invalido', mensaje: 'Elegí un rubro.' };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return { ok: false, motivo: 'offline', mensaje: 'Necesitás conexión para eliminar rubros.' };
+  const cr = await credencialesAdminProductos(pin);
+  if (!cr.ok) return cr;
+  try {
+    const { data, error } = await supabase.rpc('admin_eliminar_rubro', {
+      p_admin_id: cr.cred.p_admin_id, p_admin_pin: cr.cred.p_admin_pin, p_rubro: nombre,
+    });
+    if (error) return falta035(error) ? { ok: false, motivo: 'falta_migracion', mensaje: MSG_FALTA_035 } : { ok: false, motivo: 'red', mensaje: 'No se pudo hablar con el servidor.' };
+    if (data?.ok === false) {
+      if (data.motivo === 'tiene_productos') return { ok: false, motivo: data.motivo, mensaje: `"${nombre}" tiene ${data.productos ?? ''} productos: pasalos a otro rubro con Unificar antes de eliminarlo.` };
+      return { ok: false, motivo: data.motivo, mensaje: data.motivo === 'no_autorizado' ? 'PIN incorrecto o sin permiso de admin.' : 'El servidor rechazó el cambio.' };
+    }
+    await bajarRubrosEliminados();
+    return { ok: true, mensaje: `Listo: el rubro "${nombre}" se eliminó de la lista.` };
+  } catch (e) {
+    return { ok: false, motivo: 'red', mensaje: 'No se pudo hablar con el servidor.' };
+  }
+};

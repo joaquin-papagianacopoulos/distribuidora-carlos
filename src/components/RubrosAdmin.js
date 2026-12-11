@@ -3,14 +3,15 @@
 // solo difieren por numeracion, unifica "A en B" en el servidor y ordena los rubros del catalogo.
 import React, { useEffect, useMemo, useState } from 'react';
 import { getComisionesRubro } from '../db';
-import { indexarAlias, inventarioRubros, sugerirUnificaciones, validarUnificacion, rubrosOrdenados, moverRubro, mapaOrdenRubros } from '../domain/rubrosAlias';
-import { bajarAliasRubros, leerAliasRubrosLocal, unificarRubro, bajarOrdenRubros, leerOrdenRubrosLocal, guardarOrdenRubros } from '../services/rubrosService';
+import { indexarAlias, inventarioRubros, sugerirUnificaciones, validarUnificacion, rubrosOrdenados, moverRubro, mapaOrdenRubros, puedeEliminarRubro } from '../domain/rubrosAlias';
+import { bajarAliasRubros, leerAliasRubrosLocal, unificarRubro, bajarOrdenRubros, leerOrdenRubrosLocal, guardarOrdenRubros, bajarRubrosEliminados, leerRubrosEliminadosLocal, eliminarRubro } from '../services/rubrosService';
 
 const RubrosAdmin = ({ productos = [], pedidos = [], onCambio = () => {} }) => {
   const [abierto, setAbierto] = useState(false);
   const [tabla, setTabla] = useState([]);
   const [aliasLista, setAliasLista] = useState(() => leerAliasRubrosLocal());
   const [ordenObj, setOrdenObj] = useState(() => leerOrdenRubrosLocal());
+  const [eliminados, setEliminados] = useState(() => leerRubrosEliminadosLocal());
   const [desde, setDesde] = useState('');
   const [hasta, setHasta] = useState('');
   const [pin, setPin] = useState('');
@@ -25,13 +26,15 @@ const RubrosAdmin = ({ productos = [], pedidos = [], onCambio = () => {} }) => {
       setAliasLista(a.alias || []);
       const o = await bajarOrdenRubros();
       setOrdenObj(o.orden || {});
+      const el = await bajarRubrosEliminados();
+      setEliminados(el.eliminados || []);
     }
   };
 
   useEffect(() => { if (abierto) recargarDatos(); }, [abierto]); // eslint-disable-line
 
   const alias = useMemo(() => indexarAlias(aliasLista), [aliasLista]);
-  const inventario = useMemo(() => inventarioRubros({ productos, tablaRubros: tabla, pedidos, alias }), [productos, tabla, pedidos, alias]);
+  const inventario = useMemo(() => inventarioRubros({ productos, tablaRubros: tabla, pedidos, alias, eliminados }), [productos, tabla, pedidos, alias, eliminados]);
   const sugerencias = useMemo(() => sugerirUnificaciones(inventario.filter(r => !r.alias)), [inventario]);
   const ordenados = useMemo(() => ordenLocal || rubrosOrdenados(productos, mapaOrdenRubros(ordenObj)), [ordenLocal, productos, ordenObj]);
 
@@ -50,6 +53,20 @@ const RubrosAdmin = ({ productos = [], pedidos = [], onCambio = () => {} }) => {
         await recargarDatos();
         onCambio();
       }
+    } finally { setOcupado(false); }
+  };
+
+  const eliminar = async (r) => {
+    if (!puedeEliminarRubro(r)) return;
+    if (typeof window !== 'undefined' && window.confirm && !window.confirm(`¿Eliminar el rubro "${r.rubro}"? Sale de la lista; no se borran productos ni comisiones.`)) return;
+    const p = pin;
+    setPin('');
+    setOcupado(true);
+    setMsg('');
+    try {
+      const res = await eliminarRubro(p, r.rubro);
+      setMsg(res.mensaje || (res.ok ? 'Listo.' : 'No se pudo eliminar el rubro.'));
+      if (res.ok) { setEliminados(leerRubrosEliminadosLocal()); onCambio(); }
     } finally { setOcupado(false); }
   };
 
@@ -83,7 +100,7 @@ const RubrosAdmin = ({ productos = [], pedidos = [], onCambio = () => {} }) => {
         <div style={{ marginTop: 10, fontSize: 13 }}>
           <div style={{ color: 'var(--text3)', marginBottom: 10, lineHeight: 1.5 }}>
             Unificar "A en B" renombra los productos de A, copia sus % de comisión a B (sin pisar los que B ya tiene)
-            y hace que los pedidos viejos con A comisionen con el % de B. No borra nada.
+            y hace que los pedidos viejos con A comisionen con el % de B. No borra nada. El tacho saca de la lista un rubro sin productos (escribí tu PIN antes).
           </div>
 
           {sugerencias.length > 0 && (
@@ -125,6 +142,15 @@ const RubrosAdmin = ({ productos = [], pedidos = [], onCambio = () => {} }) => {
                 <strong>{r.rubro}</strong>
                 <span style={{ color: 'var(--text3)' }}> · {r.productos} prod. · {r.pcts} % · {r.pedidos} pedidos</span>
                 {r.alias && <span style={{ color: 'var(--accent)' }}> · ya unificado en "{r.alias.rubro}"</span>}
+                <button
+                  className="btn btn-ghost btn-sm"
+                  style={{ width: 'auto', padding: '0 6px', marginLeft: 6, opacity: puedeEliminarRubro(r) ? 1 : 0.35 }}
+                  disabled={ocupado || !puedeEliminarRubro(r)}
+                  onClick={() => eliminar(r)}
+                  aria-label={`Eliminar ${r.rubro}`}
+                  title={puedeEliminarRubro(r) ? 'Eliminar rubro (pide tu PIN de admin)' : 'Tiene productos: pasalos a otro rubro con Unificar para poder eliminarlo'}
+                  data-testid={`rubros-eliminar-${r.clave}`}
+                >🗑️</button>
               </li>
             ))}
           </ul>
