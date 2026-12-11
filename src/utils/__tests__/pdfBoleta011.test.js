@@ -49,7 +49,7 @@ describe('AC-RTO-1 encabezado del remito', () => {
   it('AC-RTO-1 el titulo es REMITO y nunca FACTURA, aun con tipo A o B', async () => {
     await generarFacturaFile(pedido(), {}, {}, 0, null, { tipoFactura: 'A' });
     expect(buscar(/^REMITO$/)).toHaveLength(1);
-    expect(buscar(/^REMITO N° 000007$/)).toHaveLength(1);
+    expect(buscar(/^REMITO N°/)).toHaveLength(0);
     limpiar();
     await generarFacturaFile(pedido({ tipoFactura: 'B' }), {}, {}, 0, null);
     expect(buscar(/^REMITO$/)).toHaveLength(1);
@@ -67,7 +67,7 @@ describe('AC-RTO-1 encabezado del remito', () => {
     const f = await generarFacturaFile(pedido(), { nombre: 'x' }, { nombre: 'y' }, 100, 3);
     expect((await leer(f)).startsWith('%PDF')).toBe(true);
     expect(buscar(/^PRODUCTOS$/)).toHaveLength(1);
-    expect(buscar(/^2$/).filter(x => x.y < 30)).toHaveLength(1); // cantidad de productos de la boleta (el numero de orden ya no se imprime)
+    expect(buscar(/^11$/).filter(x => x.y < 30)).toHaveLength(1); // cantidad de productos de la boleta (el numero de orden ya no se imprime)
     expect(buscar(/^ORDEN$/)).toHaveLength(0);
   });
 });
@@ -183,7 +183,7 @@ describe('REQ-RED2 el remito no dice Redondeo ni Subtotal', () => {
     expect(total.fs).toBeGreaterThanOrEqual(16);
     expect(total.bold).toBe(true);
     expect(vistos().filter(x => x.bold).map(x => x.t)).toEqual(['TOTAL:', expect.stringMatching(/^\$/), expect.stringMatching(/^Total a cobrar:/)]);
-    expect(buscar(/^REMITO N° 000007$/)).toHaveLength(1);
+    expect(buscar(/^REMITO N°/)).toHaveLength(0);
     expect(buscar(/^NOTA: Entregar a la tarde/)).toHaveLength(1);
     expect(buscar(/^Total a cobrar:/)).toHaveLength(1);
   });

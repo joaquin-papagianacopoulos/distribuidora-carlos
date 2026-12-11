@@ -266,8 +266,6 @@ const buildFacturaDoc = async (pedido, cliente, vendedor, deudaPendiente = 0, or
   doc.setFont(fuente, 'normal');
   doc.setFontSize(11);
   doc.text('DISTRIBUIDORA ALFA', 14, 9);
-  doc.setFontSize(9);
-  doc.text(`REMITO N° ${numero}`, 14, 13);
   doc.setFontSize(13);
   doc.text(encabezadoComprobante(), 112, 9, { align: 'center' });
   doc.setFont(fuente, 'normal');
@@ -281,7 +279,8 @@ const buildFacturaDoc = async (pedido, cliente, vendedor, deudaPendiente = 0, or
     filasBoleta(pedido.items || [], pedido.grupos, { modo: opciones?.modoGrupos === 'solo_grupos' ? 'solo_grupos' : 'detalle' }),
   );
 
-  // Caja arriba a la derecha: cantidad de productos de la boleta (reemplaza al numero de orden de entrega).
+  // Caja arriba a la derecha: total de unidades entregadas (suma de cantidades, no cuantos renglones hay).
+  const unidadesEntregadas = Math.round((pedido.items || []).reduce((a, it) => (it && it.eliminado !== true ? a + (Number(it.cantidad) || 0) : a), 0) * 100) / 100;
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.8);
   doc.rect(174, 13, 22, 15);
@@ -289,7 +288,7 @@ const buildFacturaDoc = async (pedido, cliente, vendedor, deudaPendiente = 0, or
   doc.setFontSize(6);
   doc.text('PRODUCTOS', 185, 17, { align: 'center' });
   doc.setFontSize(15);
-  doc.text(String(cantItems), 185, 26, { align: 'center' });
+  doc.text(String(unidadesEntregadas), 185, 26, { align: 'center' });
 
   // Cliente grande (prioridad visual)
   const clienteNombreBig = pedido.clienteNombre || cliente?.nombre || 'Sin nombre';
